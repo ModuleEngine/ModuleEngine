@@ -6,6 +6,11 @@
 
 The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
 
+The [Islands Dark](editor-ui-islands.md#steps) visual foundation is in progress:
+shared editor colours, widget visuals and drawing primitives in `ui_kit/`,
+with the normal 14 pt body retained.
+Shell/pane layout and visual acceptance remain separate steps.
+
 Native Garden checks its application entry against the same `player.json`
 inventory that Player uses to validate the project. Each launch checks the
 installed package again.

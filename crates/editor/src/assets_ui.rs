@@ -451,8 +451,28 @@ impl BrowserState {
                         );
                     }
                 });
-            ui.selectable_value(&mut self.grid, true, "Tiles");
-            ui.selectable_value(&mut self.grid, false, "List");
+            if crate::app::editor_ui::icon_button(
+                ui,
+                crate::app::editor_ui::Icon::Grid,
+                "Tiles",
+                true,
+                self.grid,
+            )
+            .clicked()
+            {
+                self.grid = true;
+            }
+            if crate::app::editor_ui::icon_button(
+                ui,
+                crate::app::editor_ui::Icon::List,
+                "List",
+                true,
+                !self.grid,
+            )
+            .clicked()
+            {
+                self.grid = false;
+            }
         });
     }
     fn breadcrumb_ui(&mut self, ui: &mut egui::Ui, material_selected: bool) {
@@ -614,11 +634,12 @@ impl BrowserState {
             if response.hovered() {
                 ui.painter().rect_filled(rect, 4, editor_ui::RAISED);
             }
-            editor_ui::paint_icon(
+            editor_ui::paint_icon_sized(
                 ui.painter(),
                 Rect::from_center_size(rect.center_top() + Vec2::new(0., 30.), Vec2::splat(48.)),
                 Icon::Folder,
-                Color32::from_rgb(241, 196, 119),
+                editor_ui::ICON_FOLDER,
+                editor_ui::FOLDER_TILE_ICON_SIZE,
             );
             let mut job = egui::text::LayoutJob::simple_singleline(
                 name.into(),
@@ -1725,6 +1746,41 @@ mod tests {
             "tile and selected details should remain visible after Details"
         );
     }
+    #[test]
+    fn large_folder_tile_keeps_an_explicit_glyph_inside_its_existing_hit_area() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut state = BrowserState::default();
+        let mut actions = vec![];
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            state.child_folder(ui, "assets/large-folder", false, &mut actions);
+        });
+        let tile = state.hit_targets["folder-content:assets/large-folder"];
+        let glyph_slot =
+            Rect::from_center_size(tile.center_top() + Vec2::new(0., 30.), Vec2::splat(48.));
+        let paths: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Path(_) => Some(shape.shape.visual_bounding_rect()),
+                _ => None,
+            })
+            .collect();
+        assert!(!paths.is_empty());
+        assert!(
+            paths
+                .iter()
+                .any(|rect| rect.width() > crate::app::editor_ui::ICON_SIZE)
+        );
+        assert!(
+            paths
+                .iter()
+                .all(|rect| glyph_slot.contains_rect(*rect) && tile.contains_rect(*rect))
+        );
+        assert!(actions.is_empty());
+        output.drop_without_applying_deltas();
+    }
+
     #[test]
     fn short_wide_grid_keeps_full_tiles_visible_beside_three_compact_folder_buttons() {
         let ctx = egui::Context::default();

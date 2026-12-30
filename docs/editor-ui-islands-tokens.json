@@ -65,6 +65,7 @@
     "button_padding_x": 10,
     "icon_button": 26,
     "icon": 14,
+    "folder_tile_icon": 30,
     "icon_stroke": 1.2,
     "icon_viewbox": 16,
     "badge_height": 16,

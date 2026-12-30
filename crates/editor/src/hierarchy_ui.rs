@@ -218,55 +218,30 @@ impl GameWorkbench {
                             object_label(object),
                         )
                     });
-                    if self.selected == Some(id) {
-                        ui.painter()
-                            .rect_filled(rect, 3., ui.visuals().selection.bg_fill);
-                        ui.painter().line_segment(
-                            [
-                                rect.left_top() + egui::vec2(1., 3.),
-                                rect.left_bottom() - egui::vec2(-1., 3.),
-                            ],
-                            egui::Stroke::new(2., editor_ui::ACCENT),
-                        );
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 3., editor_ui::RAISED);
-                    }
-                    if response.has_focus() {
-                        ui.painter().rect_stroke(
-                            rect.shrink(1.),
-                            3.,
-                            egui::Stroke::new(1., editor_ui::ACCENT),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    crate::app::ui_kit::list_row(ui, &response, self.selected == Some(id));
                     let indent = (depth as f32 * 16.).min((rect.width() - 120.).max(0.));
                     let disclosure = egui::Rect::from_min_size(
                         rect.min + egui::vec2(indent, 4.),
                         egui::vec2(20., 20.),
                     );
                     let has_children = parents.contains(&id);
-                    if has_children {
-                        let center = disclosure.center();
-                        let points =
-                            if collapsed.contains(&id) && self.hierarchy.search.trim().is_empty() {
-                                vec![
-                                    center + egui::vec2(-2., -4.),
-                                    center + egui::vec2(3., 0.),
-                                    center + egui::vec2(-2., 4.),
-                                ]
-                            } else {
-                                vec![
-                                    center + egui::vec2(-4., -2.),
-                                    center + egui::vec2(4., -2.),
-                                    center + egui::vec2(0., 3.),
-                                ]
-                            };
-                        ui.painter().add(egui::Shape::convex_polygon(
-                            points,
-                            editor_ui::SECONDARY,
-                            egui::Stroke::NONE,
-                        ));
-                    }
+                    let icon = if !has_children {
+                        editor_ui::Icon::Object
+                    } else if collapsed.contains(&id) && self.hierarchy.search.trim().is_empty() {
+                        editor_ui::Icon::ChevronRight
+                    } else {
+                        editor_ui::Icon::ChevronDown
+                    };
+                    editor_ui::paint_icon(
+                        ui.painter(),
+                        disclosure,
+                        icon,
+                        if has_children {
+                            editor_ui::SECONDARY
+                        } else {
+                            editor_ui::ICON_OBJECT
+                        },
+                    );
                     let text_rect = egui::Rect::from_min_max(
                         disclosure.right_top() + egui::vec2(4., -4.),
                         rect.right_bottom() - egui::vec2(8., 0.),

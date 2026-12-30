@@ -53,12 +53,13 @@ fn setting_row<R>(
 ) -> R {
     let width = ui.available_width();
     let label_width = (width * 0.4).clamp(80., 160.);
-    let value_width = (width - label_width - 28. - ui.spacing().item_spacing.x * 2.).max(64.);
-    ui.horizontal(|ui| {
-        ui.add_sized(egui::vec2(label_width, 28.), egui::Label::new(label).wrap());
+    let value_width =
+        (width - label_width - editor_ui::COMPACT_CONTROL_SIZE - ui.spacing().item_spacing.x * 2.)
+            .max(64.);
+    super::ui_kit::labelled_row(ui, label, label_width, |ui| {
         let result = ui
             .allocate_ui_with_layout(
-                egui::vec2(value_width, 28.),
+                egui::vec2(value_width, editor_ui::COMPACT_CONTROL_SIZE),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_max_width(value_width);
@@ -72,7 +73,6 @@ fn setting_row<R>(
         setting_help(ui, id, help);
         result
     })
-    .inner
 }
 
 fn variant_setting_help(

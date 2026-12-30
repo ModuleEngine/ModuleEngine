@@ -6,7 +6,7 @@
 
 ## Status and precedence
 
-**Accepted by the owner on 30 December 2026 as a mock-up; implementation not started.** This document is the single source of truth for the visual design of the native editor: colour, shape, density and chrome. Where it disagrees with [the technical baseline](editor-ui-spec.md), [the design research](editor-ui-design.md) or [editor-ui-tokens.json](editor-ui-tokens.json), this document wins. The older documents keep their behavioural rules (commands, dialogs, states, accessibility, ownership of controls); only their numbers and colours are superseded, see [what is superseded](#superseded).
+**Accepted by the owner on 30 December 2026 as a mock-up; step 1 is being implemented.** This document is the single source of truth for the visual design of the native editor: colour, shape, density and chrome. Where it disagrees with [the technical baseline](editor-ui-spec.md), [the design research](editor-ui-design.md) or [editor-ui-tokens.json](editor-ui-tokens.json), this document wins. The older documents keep their behavioural rules (commands, dialogs, states, accessibility, ownership of controls); only their numbers and colours are superseded, see [what is superseded](#superseded).
 
 Reference material in the repository:
 
@@ -14,6 +14,12 @@ Reference material in the repository:
 - [Rendered screens](ui-islands/screens/): `01-project.png`, `02-engine.png`, `03-new-project.png`, `04-unsaved-dialog.png`, `05-render-graph.png`, `06-small-window-150.png`. The first five are 1580×940, the editor window used for verification; the sixth is a 1100×700 window at 150% zoom.
 - [Screens of the editor before the change](ui-islands/before/): real captures of main `f60ad27` (Linux, software Vulkan) used to find the problems, listed in [the defect list](#defects).
 - [Machine-readable values](editor-ui-islands-tokens.json): the same numbers as this document, for use in code.
+
+The before images and rough source-size counts were not recomputed for
+`6fee91c` or #242. They are historical evidence of `f60ad27`; the mapping
+table uses the later `6fee91c` source snapshot. The small-window mock has
+accent underlines despite the table's grey-selection/no-underline rule.
+The normative rule wins; reference PNG files are retained unchanged.
 
 <a id="decisions"></a>
 
@@ -200,6 +206,70 @@ Small pull requests, each keeps the editor working and ends with refreshed scree
 9. **Modules bring their own panels.** Last, after a separate design.
 
 Do not change behaviour, command routing, persistence or data in these pull requests, except where step 8 moves code.
+
+### Step 1 implementation boundary
+
+The first implementation changes the shared native-editor palette and egui
+widget visuals: neutral selection, blue focus, opaque fields, transparent idle
+button fills, 6 pt control corners, 12 pt window corners, 26 pt generic controls
+and 10 pt horizontal button padding. Primary actions use white `on_accent`
+text, including their inset keyboard-focus marker. Shared hand-painted rows
+use the same selection colour. The Full source inventory includes the design
+documents, token JSON and reference images.
+
+`ui_kit/tokens.rs` owns the Rust appearance constants and the explicitly
+retained legacy geometry; `editor_ui` re-exports them for existing callers.
+`ui_kit/icons.rs` owns the complete original 16-unit line glyph set, drawn
+at 14 pt through the existing toolbar controls. Hierarchy uses the same
+object/chevron painters inside its existing disclosure hit area. No SVG
+loader, icon font or runtime theme loader is added. Ordinary control glyphs
+remain 14 pt. The existing large Assets folder tile explicitly draws its
+folder glyph at 30 pt in the retained 48 pt slot, matching the mock-up;
+it uses the folder colour rather than the old warning colour.
+The compact-menu and horizontal-overflow glyphs are provided as part of the
+approved vocabulary; those two callers are deferred to their shell/panel steps.
+
+The shared primitives are used in the running code paths: section strips
+by the existing Engine alternatives sections, labelled rows by property
+settings, list-row visuals by Engine/Assets/Hierarchy rows, a neutral badge
+by the existing rights label, and the dialog frame by the three workflow
+modals. These callers retain their state, data, IDs, commands and guards.
+Workspace tabs retain their dimensions and use grey selected plates with
+separate keyboard focus; their old underlines are removed. The body remains
+the configured size inside badges, so a taller label grows rather than clips;
+the mock's smaller badge font has not been adopted.
+
+**Scoped accessibility correction.** The palette values remain unchanged.
+For keyboard focus and meaningful selection markers on neutral surfaces, the
+implementation uses the existing lighter `link` blue #71A1FE instead of
+`accent`: its sRGB contrast on `selection` is 4.805:1, whereas `accent` gives
+2.695:1 and fails the retained 3:1 benchmark. On primary blue buttons the
+inset focus marker is `on_accent` (4.548:1). Selected text is `text`
+(8.190:1 on `selection`); egui 0.36.2 uses `selection.stroke` for selected
+button/text foreground, so that field must not double as the focus colour.
+This is an explicit exception to the focus-ring role in the colour table,
+not a palette replacement. It covers shared rows/icon buttons, Hierarchy,
+Engine selection markers, workspace tabs and the two custom primary actions.
+The selected-control regression inspects actual egui text and frame shapes
+and computes contrast from their sRGB pairs. This does not establish OS
+accessibility or native-window acceptance.
+
+The normal body remains **14 pt**, with the existing 12/20/13 pt small,
+heading and code styles. `editor_ui::configure_with_body_size` accepts a
+12–14 pt body for the later screenshot comparison, without changing zoom,
+persisting a preference or adding a theme switch. Invalid values use 14 pt.
+This is a code configuration seam, not a new settings control. The mock's
+12 pt body and 11 pt badges remain unconfirmed.
+
+Shell/area sizes, pane splits, status geometry, Scene hit areas, panel data and
+dialogs' composition retain their current implementation. Panels have not
+been extracted or converted to new command models; benchmarks/verification
+remain in their existing modules. Their remaining local colours and geometry
+belong to steps 2–7. Step 8 and module-owned panels are not started. No layout is
+reset, and the composition, stale-preview recovery and command guards accepted
+in #242 are preserved. Window screenshots, DPI/readability and visual
+acceptance of this first slice are still pending; background code checks do
+not close them.
 
 <a id="acceptance"></a>
 

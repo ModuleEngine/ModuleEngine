@@ -72,6 +72,8 @@ mod render_settings_ui;
 mod scene_sources;
 #[path = "scene_workspace.rs"]
 mod scene_workspace;
+#[path = "ui_kit/mod.rs"]
+pub(crate) mod ui_kit;
 #[path = "window_navigation.rs"]
 mod window_navigation;
 #[path = "workspaces.rs"]

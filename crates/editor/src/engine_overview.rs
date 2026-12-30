@@ -170,7 +170,7 @@ pub(super) fn overview_button(
     primary: bool,
     enabled: bool,
 ) -> egui::Response {
-    const ON_ACCENT: egui::Color32 = egui::Color32::from_rgb(14, 34, 36);
+    use super::editor_ui::ON_ACCENT;
     let button = if primary {
         egui::Button::new(egui::RichText::new(label).color(ON_ACCENT))
             .fill(super::editor_ui::ACCENT)
@@ -179,14 +179,8 @@ pub(super) fn overview_button(
         egui::Button::new(label).wrap()
     };
     let response = ui.add_enabled(enabled, button);
-    // The theme's focus stroke has the same color as the primary fill.
-    if primary && response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect.shrink(2.),
-            4,
-            egui::Stroke::new(2., ON_ACCENT),
-            egui::StrokeKind::Inside,
-        );
+    if primary {
+        super::editor_ui::paint_keyboard_focus(ui, &response, true);
     }
     response
 }
@@ -698,13 +692,12 @@ impl Editor {
                                             participation_label(record)
                                         ),
                                         selected,
+                                        if matches!(record.metadata.kind, CapabilityKind::RenderPass | CapabilityKind::ComponentData) {
+                                            super::editor_ui::Icon::Component
+                                        } else {
+                                            super::editor_ui::Icon::Module
+                                        },
                                     );
-                                    if selected {
-                                        ui.painter().line_segment(
-                                            [response.rect.left_top(), response.rect.left_bottom()],
-                                            egui::Stroke::new(3., super::editor_ui::ACCENT),
-                                        );
-                                    }
                                     if response.on_hover_text(&record.metadata.purpose).clicked() {
                                         pane.selected = Some(key);
                                         pane.owner = record.metadata.owner;
@@ -2707,7 +2700,7 @@ mod tests {
             let marked = output.shapes.iter().any(|s| {
                 matches!(&s.shape, egui::Shape::Rect(shape)
                     if shape.rect == inset
-                    && shape.stroke == egui::Stroke::new(2., egui::Color32::from_rgb(14, 34, 36))
+                    && shape.stroke == egui::Stroke::new(2., super::super::editor_ui::ON_ACCENT)
                     && shape.stroke_kind == egui::StrokeKind::Inside)
             });
             output.drop_without_applying_deltas();

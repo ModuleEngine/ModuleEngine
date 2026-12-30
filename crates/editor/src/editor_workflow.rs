@@ -1864,11 +1864,14 @@ impl Editor {
                         commands.push(Command::Save);
                     }
                     if ui.available_width() > 180. {
-                        ui.label(if self.can_author_engine() {
-                            "Full · sources checked"
-                        } else {
-                            "Project editing · Engine locked"
-                        });
+                        super::ui_kit::badge(
+                            ui,
+                            if self.can_author_engine() {
+                                "Full · sources checked"
+                            } else {
+                                "Project editing · Engine locked"
+                            },
+                        );
                     }
                     if let Some(job) = &self.workflow.job {
                         ui.spinner();
@@ -2146,7 +2149,7 @@ impl Editor {
     pub(super) fn draw_workflow_modals(&mut self, ctx: &egui::Context) {
         use crate::team_custom_consent::Choice;
         if self.workflow.review_custom_permission {
-            let prompt = egui::Modal::new(egui::Id::new("team-custom-rust-permission")).show(ctx, |ui| {
+            let prompt = egui::Modal::new(egui::Id::new("team-custom-rust-permission")).frame(super::ui_kit::dialog_frame()).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 32.).clamp(160., 560.));
                 ui.heading("Allow Custom Rust compilation?");
                 egui::ScrollArea::vertical()
@@ -2177,7 +2180,7 @@ impl Editor {
             self.draw_scene_source_dialog(ctx);
         }
         if self.workflow.guard.is_some() {
-            let response = egui::Modal::new(egui::Id::new("unsaved-project")).show(ctx,|ui| {
+            let response = egui::Modal::new(egui::Id::new("unsaved-project")).frame(super::ui_kit::dialog_frame()).show(ctx,|ui| {
                 ui.set_width((ctx.content_rect().width()-32.).clamp(160.,560.)); ui.heading("Unsaved changes");
                 ui.label("Save the current project before continuing?");
                 self.module_tool_draft_resolutions_ui(ui);
@@ -2196,21 +2199,23 @@ impl Editor {
             }
         }
         if self.workflow.show_report {
-            let response = egui::Modal::new(egui::Id::new("operation-report")).show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 32.).clamp(160., 720.));
-                ui.heading("Operation result");
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 160.).clamp(48., 440.))
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(&self.workflow.report)
-                                .wrap()
-                                .selectable(true),
-                        );
-                    });
-                self.module_tool_draft_resolutions_ui(ui);
-                ui.button("Close").clicked()
-            });
+            let response = egui::Modal::new(egui::Id::new("operation-report"))
+                .frame(super::ui_kit::dialog_frame())
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.content_rect().width() - 32.).clamp(160., 720.));
+                    ui.heading("Operation result");
+                    egui::ScrollArea::vertical()
+                        .max_height((ctx.content_rect().height() - 160.).clamp(48., 440.))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(&self.workflow.report)
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                    self.module_tool_draft_resolutions_ui(ui);
+                    ui.button("Close").clicked()
+                });
             if response.inner || response.should_close() {
                 self.workflow.show_report = false;
             }
