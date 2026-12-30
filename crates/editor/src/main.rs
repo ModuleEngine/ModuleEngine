@@ -596,7 +596,7 @@ fn run() -> Result<(), String> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let (document, compile) = if root.join("player.json").is_file() {
+            let (document, native_root) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
                 let document = project::open(&path)?;
@@ -605,7 +605,7 @@ fn run() -> Result<(), String> {
                 (document, Some(package.native_root()?))
             };
             let kind = game_host::world_kind(&document)?;
-            return player::run_benchmark(document, root, compile.as_deref(), kind, &folder);
+            return player::run_benchmark(document, root, native_root.as_deref(), kind, &folder);
         }
         #[cfg(all(feature = "verification", feature = "arpg"))]
         Some("--game-check") => {
@@ -618,7 +618,7 @@ fn run() -> Result<(), String> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let (document, compile) = if root.join("player.json").is_file() {
+            let (document, native_root) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
                 let document = project::open(&path)?;
@@ -626,7 +626,7 @@ fn run() -> Result<(), String> {
                 package.validate_document(&document)?;
                 (document, Some(package.native_root()?))
             };
-            let report = game_verification::run(&document, root, compile.as_deref(), &folder)?;
+            let report = game_verification::run(&document, root, native_root.as_deref(), &folder)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
@@ -664,7 +664,7 @@ fn run() -> Result<(), String> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let (document, compile) = if root.join("player.json").is_file() {
+            let (document, native_root) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
                 let document = project::open(&path)?;
@@ -673,7 +673,7 @@ fn run() -> Result<(), String> {
                 (document, Some(package.native_root()?))
             };
             let kind = game_host::world_kind(&document)?;
-            return player::run(document, root, compile.as_deref(), kind);
+            return player::run(document, root, native_root.as_deref(), kind);
         }
         Some("--export-game") => {
             let path = PathBuf::from(args.get(1).ok_or("Provide a game project JSON")?);
@@ -687,7 +687,6 @@ fn run() -> Result<(), String> {
                 path.parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new(".")),
-                &package.package_root,
                 &package.native_root()?,
                 &destination,
             )?;

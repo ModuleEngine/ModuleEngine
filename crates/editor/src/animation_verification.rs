@@ -16,8 +16,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     }
     let legacy = project::read(source)?;
     let package = distribution::detect(source, &legacy, None)?;
-    let backend = &package.package_root;
-    let compiler = package.native_root()?;
+    let backend = &package.native_root()?;
     fs::create_dir(output).map_err(|e| e.to_string())?;
     let output = output.canonicalize().map_err(|e| e.to_string())?;
     let working = output.join("working");
@@ -34,15 +33,13 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         .animation
         .default_solver()
         .ok_or("No legacy animation provider")?;
-    let capture = |document: &GraphDocument, name: &str| {
-        capture(document, &working, backend, &compiler, &output, name)
-    };
+    let capture =
+        |document: &GraphDocument, name: &str| capture(document, &working, backend, &output, name);
     let export = |document: &GraphDocument, name: &str, frame: &Value| -> Result<Value, String> {
         let player = game_package::export(
             document,
             &working,
             backend,
-            &compiler,
             &output.join(format!("player-{name}")),
         )?;
         let evidence = post_effect_verification::verify_player(
@@ -263,7 +260,6 @@ fn capture(
     document: &GraphDocument,
     root: &Path,
     backend: &Path,
-    compiler: &Path,
     output: &Path,
     name: &str,
 ) -> Result<Value, String> {
@@ -272,7 +268,6 @@ fn capture(
         document.clone(),
         root,
         backend,
-        Some(compiler),
         game_host::world_kind(document)?,
     )?;
     host.set_detailed_stats(true);

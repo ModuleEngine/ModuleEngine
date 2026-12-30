@@ -21,8 +21,7 @@ pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
     let source = source.canonicalize().map_err(|error| error.to_string())?;
     let starter = project::read(&source)?;
     let distribution = distribution::detect(&source, &starter, None)?;
-    let compiler = distribution.native_root()?;
-    let backend = &distribution.package_root;
+    let backend = &distribution.native_root()?;
     fs::create_dir(output).map_err(|error| error.to_string())?;
     let output = output.canonicalize().map_err(|error| error.to_string())?;
     let before_errors = module_engine_vulkan::validation_error_count();
@@ -81,7 +80,6 @@ pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
             document.clone(),
             root,
             backend,
-            Some(&compiler),
             game_host::world_kind(&document)?,
         )?;
         host.set_detailed_stats(true);
@@ -126,7 +124,6 @@ pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
             &document,
             root,
             backend,
-            &compiler,
             &output.join(format!("{label}-player")),
         )?;
         let capture = verify_player(&player, &output.join(format!("{label}-player-evidence")))?;

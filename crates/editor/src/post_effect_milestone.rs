@@ -13,8 +13,7 @@ use std::{fs, path::Path};
 pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     let legacy = project::read(source)?;
     let distribution = distribution::detect(source, &legacy, None)?;
-    let backend = &distribution.package_root;
-    let compiler = distribution.native_root()?;
+    let backend = &distribution.native_root()?;
     let fixtures = backend.join("examples/modular-post-effect/passes");
     fs::create_dir(output).map_err(|error| error.to_string())?;
     let output = output.canonicalize().map_err(|error| error.to_string())?;
@@ -35,19 +34,12 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &demo,
         backend,
-        &compiler,
         &output.join("legacy-reopened.png"),
     )?;
     install(&fixtures, &demo, &a)?;
     editor.replace_post_effect_package(EFFECT, &a)?;
     save(&mut editor)?;
-    let a_frame = capture(
-        &editor.document,
-        &demo,
-        backend,
-        &compiler,
-        &output.join("a.png"),
-    )?;
+    let a_frame = capture(&editor.document, &demo, backend, &output.join("a.png"))?;
     if a_frame != round_trip {
         return Err("Package A differs from the legacy inline reference".into());
     }
@@ -57,7 +49,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     let delivery = Delivery {
         author: &author,
         backend,
-        compiler: &compiler,
         output: &output,
     };
     let author_path = author.join("project.json");
@@ -72,13 +63,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     }
     editor.replace_post_effect_package(EFFECT, &b1)?;
     check_graph(&original, &editor.document, &b1)?;
-    let b1_frame = capture(
-        &editor.document,
-        &author,
-        backend,
-        &compiler,
-        &output.join("b-v1.png"),
-    )?;
+    let b1_frame = capture(&editor.document, &author, backend, &output.join("b-v1.png"))?;
     if b1_frame == a_frame {
         return Err("The selected B v1 did not change the Game frame".into());
     }
@@ -103,7 +88,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &author,
         backend,
-        &compiler,
         &output.join("a-restored.png"),
     )?;
     if a_restored != a_frame {
@@ -130,7 +114,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &author,
         backend,
-        &compiler,
         &output.join("b-v1-reopened.png"),
     )? != b1_frame
     {
@@ -142,13 +125,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     drop(editor);
     let mut editor = open(&author_path, &personal)?;
     check_graph(&original, &editor.document, &b2)?;
-    let b2_frame = capture(
-        &editor.document,
-        &author,
-        backend,
-        &compiler,
-        &output.join("b-v2.png"),
-    )?;
+    let b2_frame = capture(&editor.document, &author, backend, &output.join("b-v2.png"))?;
     if b2_frame == b1_frame || b2_frame == a_frame {
         return Err("B v2 must produce a distinct frame".into());
     }
@@ -165,7 +142,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &author,
         backend,
-        &compiler,
         &output.join("b-v1-rollback.png"),
     )? != b1_frame
     {
@@ -227,7 +203,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &reopened,
         &author,
         backend,
-        &compiler,
         &output.join("b-v1-after-refusal.png"),
     )?;
     if after != b1_frame {
@@ -267,7 +242,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
 struct Delivery<'a> {
     author: &'a Path,
     backend: &'a Path,
-    compiler: &'a Path,
     output: &'a Path,
 }
 
@@ -284,7 +258,6 @@ impl Delivery<'_> {
             document,
             self.author,
             self.backend,
-            self.compiler,
             &self.output.join(package_dir),
         )?;
         let sealed = game_package::validate_package(&package)?;
@@ -448,14 +421,12 @@ fn capture(
     document: &GraphDocument,
     root: &Path,
     backend: &Path,
-    compiler: &Path,
     path: &Path,
 ) -> Result<String, String> {
     let mut host = game_host::new_at(
         document.clone(),
         root,
         backend,
-        Some(compiler),
         game_host::world_kind(document)?,
     )?;
     for _ in 0..TICK {

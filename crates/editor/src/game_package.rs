@@ -590,7 +590,6 @@ pub fn export(
     document: &GraphDocument,
     asset_root: &Path,
     backend_root: &Path,
-    _native_root: &Path,
     destination: &Path,
 ) -> Result<PathBuf, String> {
     module_engine_core::validate_native_only_document(document)?;
@@ -637,18 +636,17 @@ pub fn export(
     ));
     fs::create_dir(&stage).map_err(|error| error.to_string())?;
     let stage = stage.canonicalize().map_err(|error| error.to_string())?;
-    let result = export_into_staging(document, asset_root, backend_root, _native_root, &stage)
-        .and_then(|_| {
-            if existing_empty {
-                // remove_dir refuses a racing writer's nonempty directory. It
-                // never recursively removes a selected destination.
-                fs::remove_dir(&destination).map_err(|error| {
-                    format!("Player destination changed before publication: {error}")
-                })?;
-            }
-            publish_new_directory(&stage, &destination)?;
-            Ok(destination.clone())
-        });
+    let result = export_into_staging(document, asset_root, backend_root, &stage).and_then(|_| {
+        if existing_empty {
+            // remove_dir refuses a racing writer's nonempty directory. It
+            // never recursively removes a selected destination.
+            fs::remove_dir(&destination).map_err(|error| {
+                format!("Player destination changed before publication: {error}")
+            })?;
+        }
+        publish_new_directory(&stage, &destination)?;
+        Ok(destination.clone())
+    });
     // Only this operation's freshly created sibling stage may be cleaned up.
     // A failed export never leaves runtime files at the final path.
     if stage.exists() {
@@ -684,7 +682,6 @@ fn export_into_staging(
     document: &GraphDocument,
     asset_root: &Path,
     backend_root: &Path,
-    _native_root: &Path,
     destination: &Path,
 ) -> Result<PathBuf, String> {
     let mut prepared = crate::runtime_delivery::prepare(document, backend_root)?;
@@ -822,7 +819,7 @@ fn export_into_staging(
         serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    // Read from the actual exported root, with no compile root and sealed GPU artifacts.
+    // Read from the exported root using only sealed GPU artifacts.
     validate_package(&destination)?;
     verify_native_player(&destination)?;
     Ok(destination)
@@ -1634,14 +1631,8 @@ mod tests {
         assert_eq!(saved_state, serde_json::to_vec(&loaded_state).unwrap());
 
         if export_player {
-            let exported = export(
-                &loaded.document,
-                &first,
-                &backend,
-                &backend,
-                &folder.join("player"),
-            )
-            .unwrap();
+            let exported =
+                export(&loaded.document, &first, &backend, &folder.join("player")).unwrap();
             let sealed: GraphDocument =
                 serde_json::from_slice(&fs::read(exported.join("project.json")).unwrap()).unwrap();
             let game = sealed.game.as_ref().unwrap();
@@ -2331,7 +2322,7 @@ mod tests {
         );
         let folder = fixture();
         let destination = folder.join("unsupported audio export");
-        let error = export(&document, &backend, &backend, &backend, &destination).unwrap_err();
+        let error = export(&document, &backend, &backend, &destination).unwrap_err();
         assert!(
             error.contains("audio.wav") && error.contains("Explicitly remove"),
             "{error}"
@@ -2380,7 +2371,7 @@ mod tests {
         bind_include_source(&mut invalid, "this is not valid HLSL");
         let destination = folder.join("player");
         fs::create_dir(&destination).unwrap();
-        let error = export(&invalid, &assets, &backend, &backend, &destination).unwrap_err();
+        let error = export(&invalid, &assets, &backend, &destination).unwrap_err();
         assert!(
             error.contains("error") || error.contains("compil"),
             "{error}"
@@ -2399,7 +2390,7 @@ mod tests {
             b"selected project data"
         );
 
-        let exported = export(&document, &assets, &backend, &backend, &destination).unwrap();
+        let exported = export(&document, &assets, &backend, &destination).unwrap();
         assert_eq!(exported, destination.canonicalize().unwrap());
         validate_package(&exported).unwrap();
         assert!(!exported.join("scripts").exists());
@@ -2841,7 +2832,7 @@ mod tests {
         bind_include_source(&mut document, "#include \"forward.hlsl\"\n");
         let before = serde_json::to_vec(&document).unwrap();
         let destination = folder.join("player");
-        let error = export(&document, &resources, &backend, &backend, &destination).unwrap_err();
+        let error = export(&document, &resources, &backend, &destination).unwrap_err();
         assert!(error.contains("collide"), "{error}");
         assert!(!destination.exists());
         assert_eq!(serde_json::to_vec(&document).unwrap(), before);
@@ -2880,7 +2871,7 @@ mod tests {
             let mut document = no_resource_document();
             document.asset_manifest = serde_json::to_value(manifest).unwrap();
             let destination = folder.join("player");
-            let error = export(&document, &assets, &backend, &backend, &destination).unwrap_err();
+            let error = export(&document, &assets, &backend, &destination).unwrap_err();
             assert!(error.contains("generated/control paths"), "{path}: {error}");
             assert!(
                 !destination.exists(),
@@ -2967,7 +2958,7 @@ mod tests {
         document.asset_manifest = serde_json::to_value(manifest).unwrap();
         let destination = folder.join("case-player");
         assert!(
-            export(&document, &resources, &backend, &backend, &destination)
+            export(&document, &resources, &backend, &destination)
                 .unwrap_err()
                 .contains("collide")
         );
@@ -2987,7 +2978,7 @@ mod tests {
         bind_include_source(&mut document, "#include \"forward.hlsl\"\n");
         let destination = folder.join("backend-player");
         assert!(
-            export(&document, &resources, &backend, &backend, &destination)
+            export(&document, &resources, &backend, &destination)
                 .unwrap_err()
                 .contains("collide")
         );

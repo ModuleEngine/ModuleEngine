@@ -243,15 +243,10 @@ fn rejected_publications(
             "Rejected Save As published project metadata",
         )?;
         let package = case.join(format!("rejected-{name}-player"));
-        let export_error = crate::game_package::export(
-            &candidate,
-            asset_root,
-            &distribution.package_root,
-            &native_root,
-            &package,
-        )
-        .err()
-        .ok_or_else(|| format!("Invalid {name} unexpectedly exported"))?;
+        let export_error =
+            crate::game_package::export(&candidate, asset_root, &native_root, &package)
+                .err()
+                .ok_or_else(|| format!("Invalid {name} unexpectedly exported"))?;
         require(
             !package.exists(),
             "Rejected Player export published its destination",
@@ -506,7 +501,6 @@ fn export_relocate(
     let exported = crate::game_package::export(
         document,
         asset_root,
-        &distribution.package_root,
         &distribution.native_root()?,
         &destination,
     )?;

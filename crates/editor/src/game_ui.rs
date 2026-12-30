@@ -1188,7 +1188,6 @@ impl GameWorkbench {
     ) -> HostPreparation {
         let kind = context.kind;
         let root = context.root.clone();
-        let compile = context.native_root.clone();
         let backend = context.backend_root.clone();
         let worker_document = candidate.clone();
         let worker_progress = progress.clone();
@@ -1199,7 +1198,6 @@ impl GameWorkbench {
                 worker_document,
                 &root,
                 &backend,
-                compile.as_deref(),
                 kind,
                 game_host::PreparationControls {
                     progress: Some(&worker_progress),
@@ -1379,12 +1377,12 @@ impl GameWorkbench {
     fn preparation_context(
         &mut self,
         root: &Path,
-        compile: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
     ) -> Result<PreparationContext, String> {
-        if let Some((path, compiler, backend, world, context)) = &self.resolved_context
+        if let Some((path, cached_native_root, backend, world, context)) = &self.resolved_context
             && path == root
-            && compiler.as_deref() == compile
+            && cached_native_root.as_deref() == native_root
             && backend == &self.backend_root
             && *world == kind
         {
@@ -1397,18 +1395,18 @@ impl GameWorkbench {
             .backend_root
             .clone()
             .map(Ok)
-            .unwrap_or_else(|| game_host::backend_root_for(&root, compile))?
+            .unwrap_or_else(|| game_host::backend_root_for(&root, native_root))?
             .canonicalize()
             .map_err(|error| error.to_string())?;
         let context = PreparationContext {
             root,
             backend_root,
-            native_root: compile.map(Path::to_path_buf),
+            native_root: native_root.map(Path::to_path_buf),
             kind,
         };
         self.resolved_context = Some((
             requested_root,
-            compile.map(Path::to_path_buf),
+            native_root.map(Path::to_path_buf),
             self.backend_root.clone(),
             kind,
             context.clone(),
@@ -1604,8 +1602,7 @@ impl GameWorkbench {
             .clone()
             .map(Ok)
             .unwrap_or_else(|| game_host::backend_root_for(root, native_root))?;
-        let mut host =
-            crate::game_host::new_at(candidate.clone(), root, &backend, native_root, kind)?;
+        let mut host = crate::game_host::new_at(candidate.clone(), root, &backend, kind)?;
         Self::frame_game_start(&mut host);
         self.host = Some(host);
         self.game_document = Some(candidate);
@@ -1831,8 +1828,7 @@ impl GameWorkbench {
             .map(Ok)
             .unwrap_or_else(|| game_host::backend_root_for(root, native_root))?;
         let candidate = candidate.into_owned();
-        let mut host =
-            crate::game_host::new_at(candidate.clone(), root, &backend, native_root, kind)?;
+        let mut host = crate::game_host::new_at(candidate.clone(), root, &backend, kind)?;
         host.set_services_enabled(false);
         self.preview_document = Some(Self::initial_preview_document(&host, candidate));
         self.preview_host = Some(host);
@@ -1872,22 +1868,22 @@ impl GameWorkbench {
         &mut self,
         document: &GraphDocument,
         root: &Path,
-        compile: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
     ) -> Result<(), String> {
         if self.play_session || self.has_graph_draft() || self.preparing_scene() {
             return Err("Finish the graph edit and stop Play before rebuilding the preview".into());
         }
         if !self.deferred_preparation {
-            return self.ensure_preview(document, root, compile, kind);
+            return self.ensure_preview(document, root, native_root, kind);
         }
         self.normalize_selection(document.game.as_ref().ok_or("No authored game project")?);
-        let context = self.preparation_context(root, compile, kind)?;
+        let context = self.preparation_context(root, native_root, kind)?;
         self.preview_context = Some(context);
         self.rejected_preview = None;
         self.rejected_preview_dependencies = None;
         let preview = self.preview_candidate(document);
-        self.request_host_preparation(&preview, root, compile, kind, true)
+        self.request_host_preparation(&preview, root, native_root, kind, true)
     }
 
     pub fn accept_author_candidate(&mut self, document: &GraphDocument) -> Result<(), String> {
@@ -3408,12 +3404,11 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
             self.graph_request = Some(Box::new(candidate));
             return false;
         }
-        let compile = self.native_root.clone();
         let backend = match self
             .backend_root
             .clone()
             .map(Ok)
-            .unwrap_or_else(|| game_host::backend_root_for(root, compile.as_deref()))
+            .unwrap_or_else(|| game_host::backend_root_for(root, self.native_root.as_deref()))
         {
             Ok(backend) => backend,
             Err(error) => {
@@ -3429,13 +3424,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         {
             runtime_document.game.as_mut().unwrap().entry_scene = self.scene.clone();
         }
-        match crate::game_host::new_at(
-            runtime_document.clone(),
-            root,
-            &backend,
-            compile.as_deref(),
-            kind,
-        ) {
+        match crate::game_host::new_at(runtime_document.clone(), root, &backend, kind) {
             Ok(mut host) => {
                 let changed = candidate.game != document.game;
                 document.game = candidate.game;

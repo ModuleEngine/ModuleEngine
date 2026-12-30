@@ -362,12 +362,7 @@ fn probe_document(delay_ms: u64) -> GraphDocument {
     node.bindings.clear();
     document
 }
-fn host(
-    document: GraphDocument,
-    root: &Path,
-    backend: &Path,
-    _compile: &Path,
-) -> Result<GameHost, String> {
+fn host(document: GraphDocument, root: &Path, backend: &Path) -> Result<GameHost, String> {
     let mut composition = crate::host::composition_at(backend)?;
     let native_root = root.to_path_buf();
     composition.systems.register(
@@ -434,12 +429,12 @@ fn configure(worker: &GameWorker, timings: &mut ClientTimings) -> Result<(), Str
     command(worker, WorkerCommand::SetPlaying(false), timings)
 }
 
-fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, String> {
+fn lifecycle(backend: &Path, output: &Path) -> Result<Value, String> {
     let folder = case_folder(output, "slow-native")?;
     let marker = folder.join("worker-started.txt");
     slow_through(&folder, 1)?;
     let document = probe_document(SLOW_NATIVE_MS);
-    let initial_host = host(document, &folder, backend, compile)?;
+    let initial_host = host(document, &folder, backend)?;
     // host() installs and pins the diagnostic system. Compare edit tokens
     // using that accepted profile, never the stock template from before setup.
     let document = initial_host.accepted_document().clone();
@@ -762,7 +757,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         !snapshot.playing
     })?;
 
-    let replacement_host = host(document, &folder, backend, compile)?;
+    let replacement_host = host(document, &folder, backend)?;
     let before_busy = counter(&marker);
     slow_through(&folder, before_busy + 1)?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
@@ -823,12 +818,12 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     )
 }
 
-fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, String> {
+fn fault_latch(backend: &Path, output: &Path) -> Result<Value, String> {
     let folder = case_folder(output, "fault-latch")?;
     let marker = folder.join("worker-started.txt");
     slow_through(&folder, u64::MAX)?;
     let document = probe_document(240); // Native failure is explicit; no per-script timeout exists.
-    let mut worker = GameWorker::spawn(host(document, &folder, backend, compile)?, None);
+    let mut worker = GameWorker::spawn(host(document, &folder, backend)?, None);
     let mut timings = ClientTimings::default();
     configure(&worker, &mut timings)?;
     let good = wait_snapshot(
@@ -997,10 +992,10 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
         distribution.can_author_engine(),
         "Worker verification requires a complete Full source package",
     )?;
-    let compile = distribution.native_root()?;
+    let backend = distribution.native_root()?;
     let started = Instant::now();
-    let performance = lifecycle(&distribution.package_root, &compile, output)?;
-    let fault = fault_latch(&distribution.package_root, &compile, output)?;
+    let performance = lifecycle(&backend, output)?;
+    let fault = fault_latch(&backend, output)?;
     ensure(
         module_engine_project::hash_file(source)? == source_hash,
         "Worker verification changed the supplied project",
@@ -1063,14 +1058,14 @@ mod tests {
     fn worker_slow_native_client_stays_nonblocking_and_preserves_edges_lifecycle() {
         crate::requires_editor_vulkan!();
         let backend = backend();
-        let report = lifecycle(&backend, &backend, &backend.join(".work/worker-tests")).unwrap();
+        let report = lifecycle(&backend, &backend.join(".work/worker-tests")).unwrap();
         eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());
     }
     #[test]
     fn worker_fault_latches_without_retry_until_explicit_restart() {
         crate::requires_editor_vulkan!();
         let backend = backend();
-        let report = fault_latch(&backend, &backend, &backend.join(".work/worker-tests")).unwrap();
+        let report = fault_latch(&backend, &backend.join(".work/worker-tests")).unwrap();
         eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());
     }
 }

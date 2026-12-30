@@ -2235,15 +2235,10 @@ mod tests {
             fs::read_to_string(root.join("assets/gpu/passes/b/1.0.0/effect.hlsl")).unwrap()
         );
         let distribution = editor.distribution.as_ref().unwrap();
-        let compiler = distribution.native_root().unwrap();
-        let mut host = crate::game_host::new_at(
-            editor.document.clone(),
-            root,
-            &distribution.package_root,
-            Some(&compiler),
-            WorldKind::Objects,
-        )
-        .unwrap();
+        let backend = distribution.native_root().unwrap();
+        let mut host =
+            crate::game_host::new_at(editor.document.clone(), root, &backend, WorldKind::Objects)
+                .unwrap();
         host.set_detailed_stats(true);
         let geometry = |host: &mut module_engine_host::GameHost| {
             let snapshot = host.author_snapshot().unwrap();

@@ -2550,7 +2550,6 @@ pub(crate) fn verify_workflow(source: &Path, output: &Path) -> Result<serde_json
     let player = crate::game_package::export(
         &copy.document,
         copy_root,
-        &copy_context.package_root,
         &copy_context.native_root()?,
         &case.join("player"),
     )?;

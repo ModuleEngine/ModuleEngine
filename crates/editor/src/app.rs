@@ -1647,9 +1647,9 @@ impl Editor {
         // Game may already be open before Play. Refresh its stopped copy
         // from author data before graphics sync can accept that document.
         if (self.playing || self.game_workbench.has_game_host())
-            && let Err(error) = self.game_context().and_then(|(root, compile, kind)| {
+            && let Err(error) = self.game_context().and_then(|(root, native_root, kind)| {
                 self.game_workbench
-                    .ensure(&self.document, &root, compile.as_deref(), kind)
+                    .ensure(&self.document, &root, native_root.as_deref(), kind)
             })
         {
             self.game_preparation_error = Some((error.clone(), error.clone()));
@@ -1692,7 +1692,7 @@ impl Editor {
     }
 
     pub(super) fn game_scene_panel(&mut self, ui: &mut egui::Ui) {
-        let (root, compile, kind) = match self.game_context() {
+        let (root, native_root, kind) = match self.game_context() {
             Ok(context) => context,
             Err(error) => {
                 self.game_workbench.error = Some(error.clone());
@@ -1706,7 +1706,7 @@ impl Editor {
             ui,
             &mut self.document,
             &root,
-            compile.as_deref(),
+            native_root.as_deref(),
             kind,
             &mut self.playing,
         ) {
@@ -1729,7 +1729,7 @@ impl Editor {
             // changed the source after Game's local Play button was pressed.
             if let Err(error) =
                 self.game_workbench
-                    .ensure(&self.document, &root, compile.as_deref(), kind)
+                    .ensure(&self.document, &root, native_root.as_deref(), kind)
             {
                 self.runtime_error = Some(error);
                 self.playing = false;
@@ -4457,14 +4457,14 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        let (asset_root, compile, kind) = editor.game_context().unwrap();
+        let (asset_root, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure(&editor.document, &asset_root, compile.as_deref(), kind)
+            .ensure(&editor.document, &asset_root, native_root.as_deref(), kind)
             .unwrap();
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
             .unwrap();
         editor
             .game_workbench
@@ -4502,7 +4502,7 @@ mod tests {
             editor.tick_simulation(1. / 60.);
             editor
                 .game_workbench
-                .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+                .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
                 .unwrap();
             // Exercise the old device while a replacement compiles, as Game
             // does in native UI. Preparation must not hold its render lock.
@@ -4634,10 +4634,10 @@ mod tests {
         let mut editor = Editor::new(native_test_document(), root.join("unused-graph-apply.json"));
         editor.playing = false;
         editor.authoring_intent = true;
-        let (assets, compile, kind) = editor.game_context().unwrap();
+        let (assets, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &assets, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &assets, native_root.as_deref(), kind)
             .unwrap();
         editor
             .game_workbench
@@ -4706,14 +4706,14 @@ mod tests {
             editor.playing = false;
             editor.authoring_intent = true;
             editor.game_workbench.scene = "arena".into();
-            let (asset_root, compile, kind) = editor.game_context().unwrap();
+            let (asset_root, native_root, kind) = editor.game_context().unwrap();
             editor
                 .game_workbench
-                .ensure(&editor.document, &asset_root, compile.as_deref(), kind)
+                .ensure(&editor.document, &asset_root, native_root.as_deref(), kind)
                 .unwrap();
             editor
                 .game_workbench
-                .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+                .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
                 .unwrap();
             let game_host_id = editor.game_workbench.host.as_ref().unwrap().instance_id();
             let preview_host_id = editor
@@ -4774,7 +4774,7 @@ mod tests {
                 editor.tick_simulation(1. / 60.);
                 editor
                     .game_workbench
-                    .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+                    .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
                     .unwrap();
                 timings.push(began.elapsed().as_secs_f64() * 1000.);
             }
@@ -4962,8 +4962,8 @@ mod tests {
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
             assert_eq!(editor.document.module_versions, old_pins);
             assert_eq!(editor.document.root.nodes[0].id, "disconnected");
-            let play = crate::game_host::new_at(editor.document.clone(), root, root, None, initial)
-                .unwrap();
+            let play =
+                crate::game_host::new_at(editor.document.clone(), root, root, initial).unwrap();
             assert_eq!(play.session.world_kind(), target);
             let options = |node: &str| HostOptions {
                 asset_root: root.into(),

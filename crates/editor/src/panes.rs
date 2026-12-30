@@ -3402,10 +3402,10 @@ mod tests {
         assert_eq!(editor.runtime.as_ref().unwrap().snapshot().time, 0.0);
         assert_eq!(editor.project_panes[&1].camera.yaw, 0.2);
         assert_eq!(editor.project_panes[&second].camera.yaw, -1.0);
-        let (root, compile, kind) = editor.game_context().unwrap();
+        let (root, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure(&editor.document, &root, compile.as_deref(), kind)
+            .ensure(&editor.document, &root, native_root.as_deref(), kind)
             .unwrap();
         let tick = |editor: &Editor| {
             editor

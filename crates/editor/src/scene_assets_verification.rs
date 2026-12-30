@@ -85,7 +85,7 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
         .objects
         .push(object);
     project::save(&saved.path, &document)?;
-    let compile = distribution.native_root()?;
+    let backend = distribution.native_root()?;
     let mut timings = vec![];
     // Use the actual New path so every arena scene and WAV cue owns its
     // physical resources. The separate imported project's history stays intact.
@@ -147,8 +147,7 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
             timings.push(drag_benchmark(
                 &benchmark,
                 benchmark_root,
-                &distribution.package_root,
-                &compile,
+                &backend,
                 kind,
                 &reference,
                 &case,
@@ -251,20 +250,13 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
         return Err("Team export unexpectedly granted Engine authoring".into());
     }
     verify_exported_model(&team, &team_document, &reference)?;
-    let player = crate::game_package::export(
-        &restored,
-        root,
-        &distribution.package_root,
-        &compile,
-        &case.join("player"),
-    )?;
+    let player = crate::game_package::export(&restored, root, &backend, &case.join("player"))?;
     let player_document = crate::game_package::validate_package(&player)?;
     verify_exported_model(&player, &player_document, &reference)?;
     let mut ready = crate::game_host::new_at(
         player_document.clone(),
         &player,
         &player,
-        None,
         WorldKind::Objects,
     )?;
     ready.set_services_enabled(false);
@@ -418,13 +410,12 @@ fn drag_benchmark(
     document: &GraphDocument,
     root: &Path,
     backend: &Path,
-    compile: &Path,
     kind: WorldKind,
     reference: &str,
     output: &Path,
     label: &str,
 ) -> Result<Value, String> {
-    let mut host = crate::game_host::new_at(document.clone(), root, backend, Some(compile), kind)?;
+    let mut host = crate::game_host::new_at(document.clone(), root, backend, kind)?;
     // The parity selector explicitly changes the graph route. Keep edits and
     // history on that accepted document, rather than resubmitting the source
     // document's other world implementation on every pointer move.

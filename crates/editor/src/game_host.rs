@@ -17,53 +17,22 @@ pub fn new(
     kind: WorldKind,
 ) -> Result<GameHost, String> {
     let backend = backend_root_for(root, native_root)?;
-    new_at(document, root, &backend, native_root, kind)
+    new_at(document, root, &backend, kind)
 }
 pub fn new_at(
     document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    native_root: Option<&Path>,
     kind: WorldKind,
-) -> Result<GameHost, String> {
-    new_at_with_progress(document, root, backend_root, native_root, kind, None)
-}
-pub fn new_at_with_progress(
-    document: GraphDocument,
-    root: &Path,
-    backend_root: &Path,
-    native_root: Option<&Path>,
-    kind: WorldKind,
-    progress: Option<&crate::activity::BuildProgress>,
-) -> Result<GameHost, String> {
-    new_at_with_progress_cancellable(
-        document,
-        root,
-        backend_root,
-        native_root,
-        kind,
-        progress,
-        &AtomicBool::new(false),
-    )
-}
-pub fn new_at_with_progress_cancellable(
-    document: GraphDocument,
-    root: &Path,
-    backend_root: &Path,
-    native_root: Option<&Path>,
-    kind: WorldKind,
-    progress: Option<&crate::activity::BuildProgress>,
-    cancelled: &AtomicBool,
 ) -> Result<GameHost, String> {
     new_at_with_controls(
         document,
         root,
         backend_root,
-        native_root,
         kind,
         PreparationControls {
-            progress,
-            cancelled,
+            progress: None,
+            cancelled: &AtomicBool::new(false),
         },
     )
 }
@@ -77,7 +46,6 @@ pub fn new_at_with_controls(
     mut document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    _native_root: Option<&Path>,
     kind: WorldKind,
     controls: PreparationControls<'_>,
 ) -> Result<GameHost, String> {
