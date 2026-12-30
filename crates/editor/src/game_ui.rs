@@ -2980,8 +2980,9 @@ impl GameWorkbench {
                 ui.label("Drag a model or texture from Assets here to assign it to the object.");
             })
             .response;
-        if let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
-            && enabled
+        if enabled
+            && ui.is_enabled()
+            && let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
         {
             let result = manifest
                 .resolve_reference(&payload.reference)
@@ -3757,7 +3758,8 @@ fn reference_editor(
                 })
                 .inner
                 .response;
-            if let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
+            if ui.is_enabled()
+                && let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
                 && choices
                     .iter()
                     .any(|(reference, _)| reference == &payload.reference)
@@ -8588,6 +8590,97 @@ pub fn update(ctx: &mut ScriptContext) {
                 .any(|key| key.starts_with("example.stats."))
         );
         assert_eq!(object.components["future.archive"], json!({"keep":[9,8,7]}));
+    }
+
+    #[test]
+    fn inspector_only_accepts_asset_releases_on_enabled_targets() {
+        use crate::assets_ui::{AssetDrag, AssetKind};
+
+        let mut manifest = module_engine_project::AssetManifest::default();
+        manifest.assets.insert(
+            "portrait".into(),
+            module_engine_project::AssetEntry {
+                path: "assets/portrait.png".into(),
+                sha256: "hash".into(),
+                dependencies: vec![],
+            },
+        );
+        let field = source_schema()
+            .fields
+            .into_iter()
+            .find(|field| matches!(field.value_type, PropertyType::AssetReference { .. }))
+            .unwrap();
+        let empty = BTreeSet::new();
+        let context = ComponentEditorContext {
+            modules: &empty,
+            components: &empty,
+            entities: &[],
+            manifest: &manifest,
+        };
+        for reference_field in [false, true] {
+            for blocked in [false, true] {
+                let ctx = egui::Context::default();
+                let mut workbench = GameWorkbench::default();
+                let mut object = source_document().game.unwrap().scenes["empty"].objects[0].clone();
+                let original = object.clone();
+                let mut value = Value::Null;
+                let mut point = egui::Pos2::ZERO;
+                for frame in 0..3 {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(460., 320.),
+                        )),
+                        ..Default::default()
+                    };
+                    if frame == 2 {
+                        egui::DragAndDrop::set_payload(
+                            &ctx,
+                            AssetDrag {
+                                id: "portrait".into(),
+                                reference: "asset://portrait".into(),
+                                path: "assets/portrait.png".into(),
+                                kind: AssetKind::Texture,
+                            },
+                        );
+                    }
+                    if frame > 0 {
+                        input.events.push(egui::Event::PointerMoved(point));
+                        input.events.push(egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed: frame == 1,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                    }
+                    let output = ctx.run_ui(input, |ui| {
+                        if blocked && frame == 2 {
+                            ui.disable();
+                        }
+                        if reference_field {
+                            reference_editor(ui, &field, &mut value, &context).unwrap();
+                        } else {
+                            workbench.asset_ui(ui, &manifest, &mut object, None, true);
+                        }
+                        point = ui.min_rect().left_center() + egui::vec2(6., 0.);
+                    });
+                    output.drop_without_applying_deltas();
+                }
+                if blocked || reference_field {
+                    assert_eq!(object, original);
+                } else {
+                    assert_eq!(
+                        object.components["material"]["base_color_texture"],
+                        json!("asset://portrait")
+                    );
+                }
+                if blocked || !reference_field {
+                    assert_eq!(value, Value::Null);
+                } else {
+                    assert_eq!(value, json!("asset://portrait"));
+                }
+            }
+        }
     }
 
     #[test]

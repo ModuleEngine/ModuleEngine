@@ -472,6 +472,8 @@ without changing the stored grid preference and opens details in place.
 A new short graph can shift once to expose the first port row without
 changing zoom. Overlapping graph help moves to a tooltip. A disabled Scene hides its
 floating controls so they cannot paint or accept shortcuts over a dialog.
+If a dialog opens while dragging an asset, releasing the pointer over a
+disabled Scene or Inspector leaves the document unchanged.
 The Scene camera and gesture hints wrap on a dark strip inside the visible
 viewport. A short hint is used when space is limited. If neither fits clear
 of the controls, the hint is omitted. It never captures input.

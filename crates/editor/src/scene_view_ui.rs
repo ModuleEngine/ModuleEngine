@@ -568,7 +568,7 @@ impl SceneViewportState {
                 .map(|hit| hit.id);
             actions.push(SceneAction::Select(id));
         }
-        if !self.camera_fly {
+        if !self.camera_fly && ui.is_enabled() {
             self.asset_drop(ui, &response, rect, snapshot, image_current, &mut actions);
         }
         actions
@@ -1654,6 +1654,45 @@ mod tests {
             .drop_without_applying_deltas();
         }
         assert!(state.tool == Tool::Rotate);
+
+        // A detached host can become disabled after a drag started, before release.
+        for blocked in [false, true] {
+            let ctx = egui::Context::default();
+            let mut state = SceneViewportState::default();
+            frame(&ctx, &mut state, vec![], None, false, 0.);
+            let point = state.rect.unwrap().center();
+            frame(
+                &ctx,
+                &mut state,
+                vec![egui::Event::PointerMoved(point), button(point, true)],
+                None,
+                false,
+                0.1,
+            );
+            egui::DragAndDrop::set_payload(
+                &ctx,
+                AssetDrag {
+                    id: "mesh".into(),
+                    reference: "asset://mesh".into(),
+                    path: "assets/mesh.glb".into(),
+                    kind: AssetKind::Model,
+                },
+            );
+            let mut dropped = false;
+            let output = ctx.run_ui(input(0.2, vec![button(point, false)]), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if blocked {
+                        ui.disable();
+                    }
+                    let actions = state.interact(ui, &objects(), &snapshot(), None, false);
+                    dropped |= actions
+                        .iter()
+                        .any(|action| matches!(action, SceneAction::DropModel { .. }));
+                });
+            });
+            output.drop_without_applying_deltas();
+            assert_eq!(dropped, !blocked, "model release with disabled={blocked}");
+        }
     }
 
     #[test]
