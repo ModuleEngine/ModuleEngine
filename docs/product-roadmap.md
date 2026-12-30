@@ -4,7 +4,7 @@
 
 <a id="current-position"></a>
 
-## Current position · 29 December 2026
+## Current position · 30 December 2026
 
 <!-- roadmap-overview -->
 - **Product.** 0.4.2 remains the latest owner-accepted milestone. V0.5.1–V0.5.3 are in main. The local G1 playthrough (V0.5.4) passed. The 0.5 composition check remains open. [Clean Windows delivery](product-roadmap-checks.md#clean-g1) is mandatory before public release (V1.0.4).
