@@ -3052,6 +3052,8 @@ mod tests {
         let mut editor = Editor::new(document.clone(), fixture.path().join("project.json"));
         editor.workspace = WorkspaceKind::Engine;
         let ctx = egui::Context::default();
+        // Inspect the expanded body, not the first few clipped frames of its animation.
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
         let mut pane = OverviewPane::default();
         let text = frame(&mut editor, &mut pane, &ctx, vec![]);
         assert_eq!(pane.selected.as_ref().unwrap().id, "render.vulkan");
