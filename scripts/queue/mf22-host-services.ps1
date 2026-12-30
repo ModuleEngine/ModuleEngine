@@ -1,6 +1,9 @@
 #Requires -Version 7.5
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Artifacts)
+param(
+    [Parameter(Mandatory)][string]$Artifacts,
+    [Parameter(Mandatory)][string]$Python
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -47,7 +50,7 @@ $state = Join-Path $Artifacts 'profile'
 Push-Location -LiteralPath $backend
 try {
     & $editor --seal-source-project $backend
-    python -B "$PSScriptRoot/native_settings_fixture.py" $backend $sample --prepare
+    & $Python -X utf8 -B "$PSScriptRoot/native_settings_fixture.py" $backend $sample --prepare
     & $editor --export-game (Join-Path $backend 'native-settings.json') $package
 } finally {
     Pop-Location

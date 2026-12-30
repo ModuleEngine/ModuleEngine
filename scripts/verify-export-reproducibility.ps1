@@ -1,7 +1,8 @@
 #Requires -Version 7.5
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Target
+    [Parameter(Mandatory)][string]$Target,
+    [string]$Python = "python"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,9 +96,9 @@ try {
         try {
             & $editor --seal-source-project $backend
             if ($slot -eq 1) {
-                python -B "$PSScriptRoot/queue/native_settings_fixture.py" $backend $fixture --prepare
+                & $Python -X utf8 -B "$PSScriptRoot/queue/native_settings_fixture.py" $backend $fixture --prepare
             } else {
-                python -B "$PSScriptRoot/queue/native_settings_fixture.py" $backend $fixture
+                & $Python -X utf8 -B "$PSScriptRoot/queue/native_settings_fixture.py" $backend $fixture
             }
             Write-Output "Run $slot with build $nativeTarget and project copy $backend/native-settings.json"
             & $editor --export-game "$backend/native-settings.json" $player

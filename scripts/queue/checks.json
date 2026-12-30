@@ -1891,7 +1891,7 @@
     "timeout_seconds": 7200,
     "render": "offscreen",
     "artifacts": ["services.log", "legacy-audio.log", "host-settings.log", "audio-cargo-tree.txt", "player-cargo-tree.txt", "full/ModuleEngine.exe", "sample/native-settings.json", "sample/sample-report.json", "player/Player.exe", "player/player.json", "write/settings-report.json", "reopen/settings-report.json", "build.json"],
-    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf22-host-services.ps1", "-Artifacts", "{artifacts}"]]
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf22-host-services.ps1", "-Artifacts", "{artifacts}", "-Python", "{python}"]]
   },
   "mf24-gameplay-manifests": {
     "group": "gpu",
