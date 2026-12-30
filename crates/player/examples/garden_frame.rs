@@ -28,7 +28,7 @@ fn main() -> Result<(), String> {
                 .flat_map(|stage| &stage.nodes)
                 .any(|node| node.module == "g1.rules")
         });
-        if !garden || !doc.custom_sources.is_empty() {
+        if !garden {
             return Err("Expected the stock Crate Garden fixture".into());
         }
         Ok(())

@@ -17,12 +17,10 @@ pub fn demo_project() -> GameProject {
 /// Add this project's content to a supplied engine graph and settings.
 /// The caller selects/configures the renderer; this package has no Vulkan dependency.
 pub fn document(mut document: GraphDocument) -> GraphDocument {
-    document.root.nodes.retain(|n| {
-        !matches!(
-            n.module.as_str(),
-            "custom.rust" | "clock.time" | "scalar.value"
-        )
-    });
+    document
+        .root
+        .nodes
+        .retain(|n| !matches!(n.module.as_str(), "clock.time" | "scalar.value"));
     let ids = document
         .root
         .nodes
@@ -33,18 +31,14 @@ pub fn document(mut document: GraphDocument) -> GraphDocument {
         .root
         .edges
         .retain(|e| ids.contains(&e.from_node) && ids.contains(&e.to_node));
-    document.custom_sources.clear();
     let mut game = demo_project();
-    let source = install_controller(&mut game);
-    document
-        .custom_sources
-        .insert("game-controller".into(), source);
+    install_controller(&mut game);
     document.name = "ModuleEngine / Two arenas".into();
     document.game = Some(game);
     document
 }
 
-fn install_controller(game: &mut GameProject) -> String {
+fn install_controller(game: &mut GameProject) {
     let player_id = game.scenes[&game.entry_scene]
         .objects
         .iter()
@@ -74,11 +68,11 @@ fn install_controller(game: &mut GameProject) -> String {
         .id
         .clone();
     game.execution.stages.push(SystemStage {
-        name: "Custom game logic".into(),
+        name: "Interaction feedback".into(),
         nodes: vec![SystemNode {
             id: "game-controller".into(),
-            module: "custom.rust.update".into(),
-            params: json!({"source_id":"game-controller"}),
+            module: module_engine_arpg::manifest::FEEDBACK.module.into(),
+            params: json!({"object":player_id,"color":[250,180,75,255],"cue":"hit"}),
             bindings: BTreeMap::from([
                 ("world".into(), "world".into()),
                 ("input".into(), "input".into()),
@@ -87,45 +81,6 @@ fn install_controller(game: &mut GameProject) -> String {
             after: vec![audio_instance],
         }],
     });
-    controller_source(player_id)
-}
-
-fn controller_source(player_id: u64) -> String {
-    r#"// module-engine-inputs: {}
-// module-engine-state: {"schema":"game.counter.v1","initial":{"ticks":0,"hits":0}}
-fn update(ctx: &mut ScriptContext) {
-    let ticks = ctx.state["ticks"].as_u64().unwrap_or(0) + 1;
-    let hits = ctx.state["hits"].as_u64().unwrap_or(0)
-        + ctx.events.iter().filter(|event| event.get("Hit").is_some()).count() as u64;
-    ctx.state["ticks"] = serde_json::json!(ticks);
-    ctx.state["hits"] = serde_json::json!(hits);
-    if ctx.input["interact"].as_bool() == Some(true) {
-        ctx.set_color(__PLAYER_ID__, [250, 180, 75, 255]);
-        ctx.emit_event(serde_json::json!({"Sound":{"cue":"hit","object":__PLAYER_ID__}}));
-    }
-}
-"#
-    .replace("__PLAYER_ID__", &player_id.to_string())
-}
-
-/// Derive the same controller bytes from the actual authored player role,
-/// without changing the game or relying on a source/node name. Missing or
-/// ambiguous players decline the asset-free proof rather than guessing.
-#[cfg(feature = "ui")]
-fn controller_source_for_project(game: &GameProject) -> Option<String> {
-    fn sole_player(scene: &module_engine_core::AuthoredScene) -> Option<u64> {
-        let mut players = scene
-            .objects
-            .iter()
-            .filter(|object| object.components.contains_key(PLAYER_COMPONENT));
-        let player = players.next()?.object.id;
-        players.next().is_none().then_some(player)
-    }
-    let player = sole_player(game.scenes.get(&game.entry_scene)?)?;
-    game.scenes
-        .values()
-        .all(|scene| sole_player(scene) == Some(player))
-        .then(|| controller_source(player))
 }
 
 /// Create the stock authored template with the optional Rapier capability selected.
@@ -216,12 +171,12 @@ mod tests {
         assert_eq!(output.asset_manifest, base.asset_manifest);
         assert_eq!(output.module_versions, base.module_versions);
         assert_eq!(output.name, "ModuleEngine / Two arenas");
-        assert_eq!(output.custom_sources.len(), 1);
-        let source = &output.custom_sources["game-controller"];
-        assert_eq!(source.lines().next(), Some("// module-engine-inputs: {}"));
-        assert!(source.contains("game.counter.v1"));
-        assert!(source.contains("ctx.events.iter().filter(|event| event.get(\"Hit\").is_some())"));
-        assert!(source.contains("ctx.set_color(1, [250, 180, 75, 255])"));
+        assert!(
+            serde_json::to_value(&output)
+                .unwrap()
+                .get("custom_sources")
+                .is_none()
+        );
         let game = output.game.unwrap();
         for scene in game.scenes.values() {
             let player = scene
@@ -236,7 +191,14 @@ mod tests {
         }
         let controller = &game.execution.stages.last().unwrap().nodes[0];
         assert_eq!(controller.id, "game-controller");
-        assert_eq!(controller.params["source_id"], json!("game-controller"));
+        assert_eq!(
+            controller.module,
+            module_engine_arpg::manifest::FEEDBACK.module
+        );
+        assert_eq!(
+            controller.params,
+            json!({"object":1,"color":[250,180,75,255],"cue":"hit"})
+        );
         assert_eq!(
             controller.after,
             [AUDIO
@@ -281,9 +243,11 @@ mod tests {
             });
             scene.objects.insert(0, prop);
         }
-        let script = install_controller(&mut game);
-        assert!(script.contains("ctx.set_color(51,"));
-        assert!(script.contains(r#""object":51"#));
+        install_controller(&mut game);
+        assert_eq!(
+            game.execution.stages.last().unwrap().nodes[0].params["object"],
+            51
+        );
         for scene in game.scenes.values() {
             let player = scene
                 .objects

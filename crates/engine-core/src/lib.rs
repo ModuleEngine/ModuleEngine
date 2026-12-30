@@ -1,7 +1,7 @@
 //! Configurable engine prototype: typed graphs, independently stored worlds, and
 //! a renderer that consumes a neutral scene snapshot.
 //!
-//! The host evaluates Scalar inputs (including Custom Rust) and passes the value
+//! The host evaluates native Scalar inputs and passes the value
 //! connected to the selected world's speed pin to [`Runtime::step`]. This crate
 //! does not interpret arbitrary Rust or silently approximate unsupported routes.
 
@@ -65,8 +65,8 @@ pub use component_schema::{
 };
 pub use composition::{CompositionActivity, CompositionContext, component_asset_paths};
 pub use control::{
-    ControlCommand, RenderCommand, RenderOverrides, RenderResourceCommand, ScriptContext,
-    ScriptWorldInputs, WorldCommand, WorldObject, validate_world_commands,
+    ControlCommand, RenderCommand, RenderOverrides, RenderResourceCommand, WorldCommand,
+    WorldObject, validate_world_commands,
 };
 pub use engine_lock::{
     ContractLockSnapshot, ENGINE_LOCK_DOCUMENT_VERSION, EngineLock, ProfileIdentity,
@@ -88,7 +88,9 @@ pub use game_contributions::{
 };
 pub use graph::{
     Diagnostic, Edge, Graph, GraphDocument, Node, SCHEMA_VERSION, Severity, demo_document,
-    make_edge, make_node, node_ports, root_script_binding_errors, software3d_graph, validate_graph,
+    make_edge, make_node, node_ports, software3d_graph, validate_graph,
+    validate_native_only_document, validate_native_only_document_value,
+    validate_native_only_execution, validate_native_only_graph,
 };
 pub use jobs::{JOBS_CONTRACT, JOBS_INLINE_ID, JobBatch, JobChunks, Jobs, JobsProvider};
 pub use lighting::{LIGHT_COMPONENT, LIGHT_SHADOWS_COMPONENT, LightKind, LightShadows, SceneLight};
@@ -103,21 +105,21 @@ pub use physics::{
     DebugLine, DebugLineKind, MAX_PHYSICS_OVERLAPS, PHYSICS_QUERIES_CONTRACT,
     PHYSICS_STEP_CONTRACT, PhysicsDebugDraw, PhysicsHit, PhysicsPose, PhysicsProvider,
     PhysicsQueries, PhysicsQuery, PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResponse,
-    PhysicsQueryResult, PhysicsShape, with_script_physics_queries,
+    PhysicsQueryResult, PhysicsShape,
 };
 pub use presentation::{
     PRESENTATION_RESET_EVENT, PresentationIdentity, interpolate_model, interpolate_scene_models,
 };
 pub use registry::{
     DeliverySourceKind, GameWorldPolicy, ModuleDescriptor, ModuleRegistry, ModuleRole,
-    PortDescriptor, ScriptMode, WorldMetadata, world_descriptor,
+    PortDescriptor, WorldMetadata, world_descriptor,
 };
 pub use render::{
     CAMERA_PROJECTION, Camera, CameraProjection, Frame, FrameTimings, GpuFrame, GpuPassTiming,
     GpuTimings, PresentationTarget, RenderStats, render_scene,
 };
 pub use render_scene_update::{RenderScene, SceneChange, SceneChangeKind, SceneSync, SceneUpdate};
-pub use runtime::{CommandSource, RenderRoute, Runtime, RuntimeError};
+pub use runtime::{RenderRoute, Runtime, RuntimeError};
 pub use scenes::{
     AuthoredName, AuthoredObject, AuthoredScene, GameEntity, GameProject, Prefab,
     SceneAssetBinding, component_override_owner,

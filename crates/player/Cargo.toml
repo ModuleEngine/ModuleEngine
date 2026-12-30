@@ -29,7 +29,7 @@ module-engine-core = { path = "../engine-core" }
 module-engine-animation-composition = { path = "../animation-composition" }
 module-engine-host = { path = "../game-host" }
 module-engine-host-services = { path = "../host-services", default-features = false }
-module-engine-script = { path = "../runtime-script" }
+module-engine-jobs = { path = "../jobs" }
 module-engine-project = { path = "../project-tools" }
 # BEGIN native packages: game dependencies
 module-engine-arpg = { path = "../gameplay-arpg", optional = true }

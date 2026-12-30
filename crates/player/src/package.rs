@@ -193,12 +193,12 @@ fn validate_package_contents_with(
     composition: &module_engine_core::CompositionContext,
 ) -> Result<GraphDocument, String> {
     let manifest = &checked.manifest;
-    for directory in [
-        ".spirv",
-        "scripts",
-        "assets",
-        module_engine_core::PACKAGE_TEXTURE_DIR,
-    ] {
+    if root.join("scripts").exists() {
+        return Err(
+            "Retired Custom Rust workers are not supported by native Player packages".into(),
+        );
+    }
+    for directory in [".spirv", "assets", module_engine_core::PACKAGE_TEXTURE_DIR] {
         validate_sealed_tree(root, &root.join(directory), manifest)?;
     }
     // Parse exactly the bytes covered by the project entry, even if the
@@ -444,17 +444,14 @@ fn build_with_services(
         }
         RenderMode::Graph
     };
-    let script_runtimes = crate::composition::packaged_script_runtimes(&composition.modules)?;
     let host = GameHost::build(
         document,
         composition,
         HostOptions {
             asset_root: root.clone(),
             backend_root: Some(root),
-            compile_root: None,
             render,
             services: services()?,
-            script_runtimes,
             services_enabled,
         },
         None,
@@ -555,21 +552,18 @@ mod tests {
         root: PathBuf,
         document: GraphDocument,
         manifest: PlayerManifest,
-        _artifacts: module_engine_script::TestArtifactGuard,
+        _artifacts: module_engine_jobs::TestArtifactGuard,
     }
     impl Fixture {
         fn new() -> Self {
             // Tests share a PID. Clock samples alone do not reserve names.
-            let artifacts = module_engine_script::TestArtifactGuard::new(
-                &std::env::temp_dir(),
-                "player-package",
-            )
-            .unwrap();
+            let artifacts =
+                module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "player-package")
+                    .unwrap();
             let root = artifacts.path().to_owned();
             let mut document = demo_document(WorldKind::Ecs);
             document.root.nodes.retain(|node| node.id == "world");
             document.root.edges.clear();
-            document.custom_sources.clear();
             document.game = Some(GameProject::empty());
             document.engine.enabled_modules.insert("world.ecs".into());
             Self::pin_document(&root, &mut document);
@@ -601,7 +595,6 @@ mod tests {
                 module_engine_project::EngineBlueprint {
                     root: document.root.clone(),
                     engine: document.engine.clone(),
-                    custom_sources: document.custom_sources.clone(),
                     shader_sources: document.shader_sources.clone(),
                     default_execution: document.game.as_ref().unwrap().execution.clone(),
                     available_modules: composition
@@ -1124,7 +1117,7 @@ mod tests {
     #[test]
     fn native_artifacts_must_be_covered_by_manifest_hashes() {
         let mut fixture = Fixture::new();
-        for folder in [".spirv", "scripts", "assets"] {
+        for folder in [".spirv", "assets"] {
             fs::create_dir(fixture.root.join(folder)).unwrap();
             let relative = format!("{folder}/unsealed.bin");
             fs::write(fixture.root.join(&relative), b"native artifact").unwrap();
@@ -1140,6 +1133,26 @@ mod tests {
             fixture.write_manifest();
             validate_package_metadata(&fixture.root).unwrap();
         }
+    }
+
+    #[test]
+    fn native_package_rejects_retired_worker_directory_even_when_hashes_match() {
+        let mut fixture = Fixture::new();
+        fs::create_dir(fixture.root.join("scripts")).unwrap();
+        let relative = "scripts/script.json";
+        fs::write(fixture.root.join(relative), b"retired worker metadata").unwrap();
+        fixture.manifest.files.insert(
+            relative.into(),
+            hash_file(&fixture.root.join(relative)).unwrap(),
+        );
+        fixture.write_manifest();
+        let before = fs::read(fixture.root.join(relative)).unwrap();
+        assert!(
+            validate_package_metadata(&fixture.root)
+                .unwrap_err()
+                .contains("Retired Custom Rust workers")
+        );
+        assert_eq!(fs::read(fixture.root.join(relative)).unwrap(), before);
     }
 
     #[test]

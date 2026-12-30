@@ -1,12 +1,18 @@
 //! Cargo's product paths are authoritative. A target triple is proven by the
 //! root build script, not inferred from a filename or compiler-artifact.target.
-use crate::{ScriptError, freshness::BuildUnit};
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    #[error("Native build setup failed: {0}")]
+    Setup(String),
+    #[error("Native build failed: {0}")]
+    Compile(String),
+}
+
 use serde_json::Value;
 #[cfg(windows)]
 use std::io::{Seek, SeekFrom};
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    collections::BTreeSet,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -15,8 +21,8 @@ use std::{
 const LINE_LIMIT: usize = 1024 * 1024;
 const PRODUCT_LIMIT: usize = 64;
 const DIAGNOSTIC_LIMIT: usize = 256 * 1024;
-const HOST_KEY: &str = "MODULE_ENGINE_WORKER_BUILD_HOST";
-const TARGET_KEY: &str = "MODULE_ENGINE_WORKER_BUILD_TARGET";
+const HOST_KEY: &str = "MODULE_ENGINE_PLAYER_BUILD_HOST";
+const TARGET_KEY: &str = "MODULE_ENGINE_PLAYER_BUILD_TARGET";
 
 #[derive(Clone, Debug)]
 pub struct Selector {
@@ -27,15 +33,14 @@ pub struct Selector {
 
 impl Selector {
     /// Select one workspace binary by its exact manifest, package and target.
-    /// Unlike a generated Custom package, a virtual workspace has no resolve root.
     pub fn workspace_binary(
         text: &str,
         manifest: &Path,
         package_name: &str,
         binary_name: &str,
-    ) -> Result<Self, ScriptError> {
+    ) -> Result<Self, BuildError> {
         let value: Value = serde_json::from_str(text)
-            .map_err(|error| ScriptError::Compile(format!("Invalid Cargo metadata: {error}")))?;
+            .map_err(|error| BuildError::Compile(format!("Invalid Cargo metadata: {error}")))?;
         let manifest = manifest.canonicalize().map_err(setup)?;
         let packages: Vec<_> = value["packages"]
             .as_array()
@@ -57,49 +62,17 @@ impl Selector {
             })
             .collect();
         if packages.len() != 1 {
-            return Err(ScriptError::Compile(
+            return Err(BuildError::Compile(
                 "Cargo metadata did not identify exactly one selected native package/binary".into(),
             ));
         }
         let package = packages[0]["id"]
             .as_str()
-            .ok_or_else(|| ScriptError::Compile("Cargo package identity is missing".into()))?;
+            .ok_or_else(|| BuildError::Compile("Cargo package identity is missing".into()))?;
         Ok(Self {
             package: package.into(),
             manifest,
             name: binary_name.into(),
-        })
-    }
-
-    pub(crate) fn from_metadata(
-        text: &str,
-        manifest: &Path,
-        name: &str,
-    ) -> Result<Self, ScriptError> {
-        let value: Value = serde_json::from_str(text)
-            .map_err(|e| ScriptError::Compile(format!("Invalid Cargo metadata: {e}")))?;
-        let root = value["resolve"]["root"].as_str().ok_or_else(|| {
-            ScriptError::Compile("Cargo metadata did not identify the worker root package".into())
-        })?;
-        let manifest = manifest.canonicalize().map_err(setup)?;
-        let matches = value["packages"].as_array().is_some_and(|packages| {
-            packages.iter().any(|package| {
-                package["id"].as_str() == Some(root)
-                    && package["name"].as_str() == Some(name)
-                    && package["manifest_path"].as_str().is_some_and(|path| {
-                        Path::new(path).canonicalize().ok().as_ref() == Some(&manifest)
-                    })
-            })
-        });
-        if !matches {
-            return Err(ScriptError::Compile(
-                "Cargo metadata root does not match the owned worker manifest".into(),
-            ));
-        }
-        Ok(Self {
-            package: root.into(),
-            manifest,
-            name: name.into(),
         })
     }
 }
@@ -112,8 +85,6 @@ pub struct BuildOutput {
     finished: Option<bool>,
     error: Option<String>,
     pub(crate) diagnostics: String,
-    pub(crate) units: Vec<BuildUnit>,
-    pub(crate) root_dep_info: Vec<PathBuf>,
 }
 
 impl BuildOutput {
@@ -122,37 +93,37 @@ impl BuildOutput {
         &self.diagnostics
     }
 
-    pub fn executable(&self, host: &str, target_root: &Path) -> Result<PathBuf, ScriptError> {
+    pub fn executable(&self, host: &str, target_root: &Path) -> Result<PathBuf, BuildError> {
         if let Some(error) = &self.error {
-            return Err(ScriptError::Compile(error.clone()));
+            return Err(BuildError::Compile(error.clone()));
         }
         if self.finished != Some(true) {
-            return Err(ScriptError::Compile(
+            return Err(BuildError::Compile(
                 "Cargo did not report a successful build-finished message".into(),
             ));
         }
         if self.native.len() != 1 || !self.native.contains(&(host.into(), host.into())) {
-            return Err(ScriptError::Compile(format!(
-                "Worker native target proof is missing or incompatible; expected HOST=TARGET={host}. Remove a foreign build.target/CARGO_BUILD_TARGET override."
+            return Err(BuildError::Compile(format!(
+                "Player native target proof is missing or incompatible; expected HOST=TARGET={host}. Remove a foreign build.target/CARGO_BUILD_TARGET override."
             )));
         }
         if self.executables.len() != 1 {
-            return Err(ScriptError::Compile(format!(
-                "Cargo reported {} distinct worker executables; expected exactly one",
+            return Err(BuildError::Compile(format!(
+                "Cargo reported {} distinct player executables; expected exactly one",
                 self.executables.len()
             )));
         }
         let executable = self.executables.first().unwrap();
         let executable = executable.canonicalize().map_err(|error| {
-            ScriptError::Compile(format!(
-                "Cargo-reported worker executable is unavailable at {}: {error}",
+            BuildError::Compile(format!(
+                "Cargo-reported player executable is unavailable at {}: {error}",
                 executable.display()
             ))
         })?;
         let target = target_root.canonicalize().map_err(setup)?;
         if !executable.starts_with(&target) || !executable.is_file() {
-            return Err(ScriptError::Compile(
-                "Cargo worker executable escapes the selected target directory or is not a file"
+            return Err(BuildError::Compile(
+                "Cargo player executable escapes the selected target directory or is not a file"
                     .into(),
             ));
         }
@@ -166,31 +137,20 @@ pub struct Collector {
     line: Vec<u8>,
     dropping_line: bool,
     output: BuildOutput,
-    collect_dependency_units: bool,
 }
 
 impl Collector {
-    pub(crate) fn new(selector: Selector) -> Self {
+    pub fn executable_only(selector: Selector) -> Self {
         Self {
             selector,
             line: vec![],
             dropping_line: false,
             output: BuildOutput::default(),
-            collect_dependency_units: true,
-        }
-    }
-
-    /// Reuse the same product/native checks without retaining dependency facts
-    /// for a large Player build. Custom freshness still collects those facts.
-    pub fn executable_only(selector: Selector) -> Self {
-        Self {
-            collect_dependency_units: false,
-            ..Self::new(selector)
         }
     }
 
     /// Drain indefinitely, but retain at most one bounded line and a bounded
-    /// set of root products and dependency unit facts.
+    /// set of products for the selected root.
     pub fn feed(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             if byte == b'\n' {
@@ -213,139 +173,11 @@ impl Collector {
         }
     }
 
-    // Include an unterminated last message in the cleanup inventory even
-    // when the command was cancelled and we skip dependency lookups.
-    pub(crate) fn end_messages(&mut self) -> &BTreeSet<PathBuf> {
+    pub fn finish(mut self) -> BuildOutput {
         if !self.dropping_line && !self.line.is_empty() {
             self.parse_line();
-            self.line.clear();
         }
-        &self.output.products
-    }
-
-    pub fn finish(mut self) -> BuildOutput {
-        self.end_messages();
-        for unit in &mut self.output.units {
-            unit.dep_info = dependency_info_paths(&unit.artifacts, &unit.kinds);
-            if unit.package_id == self.selector.package {
-                self.output
-                    .root_dep_info
-                    .extend(unit.dep_info.iter().cloned());
-            }
-        }
-        self.output.root_dep_info.sort();
-        self.output.root_dep_info.dedup();
         self.output
-    }
-
-    fn facts(&mut self, value: &Value) {
-        let Some(package) = value["package_id"].as_str() else {
-            return;
-        };
-        if !matches!(
-            value["reason"].as_str(),
-            Some("compiler-artifact" | "build-script-executed")
-        ) {
-            return;
-        }
-        if package.len() > 16384 || self.output.units.len() >= 256 {
-            self.output
-                .error
-                .get_or_insert_with(|| "Cargo dependency fact limit exceeded".into());
-            return;
-        }
-        let is_artifact = value["reason"] == "compiler-artifact";
-        let kinds: Vec<String> = value["target"]["kind"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(String::from)
-            .collect();
-        let index = self.output.units.iter().position(|unit| {
-            unit.package_id == package
-                && (!is_artifact && unit.kinds.iter().any(|k| k == "custom-build")
-                    || is_artifact && (unit.kinds == kinds || unit.kinds.is_empty()))
-        });
-        let index = index.unwrap_or_else(|| {
-            self.output.units.push(BuildUnit {
-                package_id: package.into(),
-                manifest_path: PathBuf::new(),
-                kinds: vec![],
-                artifacts: vec![],
-                dep_info: vec![],
-                out_dir: None,
-                environment: BTreeMap::new(),
-                fresh: false,
-            });
-            self.output.units.len() - 1
-        });
-        let unit = &mut self.output.units[index];
-        if is_artifact {
-            unit.kinds = kinds;
-            unit.manifest_path = value["manifest_path"].as_str().unwrap_or("").into();
-            let event_fresh = value["fresh"].as_bool().unwrap_or(false);
-            let files = value["filenames"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            if files.len() > 64
-                || files
-                    .iter()
-                    .any(|v| v.as_str().is_none_or(|s| s.len() > 16384))
-            {
-                self.output
-                    .error
-                    .get_or_insert_with(|| "Cargo dependency artifact limit exceeded".into());
-                return;
-            }
-            // One package/target kind can produce distinct host/target or
-            // feature/profile artifacts in the same Cargo invocation. Their
-            // event order is not an identity and must not discard a variant.
-            let artifacts = unit
-                .artifacts
-                .iter()
-                .cloned()
-                .chain(files.iter().filter_map(Value::as_str).map(PathBuf::from))
-                .collect::<BTreeSet<_>>();
-            if artifacts.len() > 64 {
-                self.output
-                    .error
-                    .get_or_insert_with(|| "Cargo dependency artifact limit exceeded".into());
-                return;
-            }
-            unit.fresh = if unit.artifacts.is_empty() {
-                event_fresh
-            } else {
-                unit.fresh && event_fresh
-            };
-            unit.artifacts = artifacts.into_iter().collect();
-        } else {
-            unit.kinds = vec!["custom-build".into()];
-            if let Some(out) = value["out_dir"].as_str().filter(|s| s.len() <= 16384) {
-                unit.out_dir = Some(out.into());
-            }
-            if let Some(env) = value["env"].as_array() {
-                if env.len() > 128 {
-                    self.output.error.get_or_insert_with(|| {
-                        "Cargo dependency environment limit exceeded".into()
-                    });
-                    return;
-                }
-                for pair in env {
-                    if let (Some(key), Some(val)) = (pair[0].as_str(), pair[1].as_str()) {
-                        if key.len() + val.len() > 32768 {
-                            self.output.error.get_or_insert_with(|| {
-                                "Cargo dependency environment value limit exceeded".into()
-                            });
-                            return;
-                        }
-                        unit.environment
-                            .insert(OsString::from(key), OsString::from(val));
-                    }
-                }
-            }
-        }
     }
 
     fn parse_line(&mut self) {
@@ -384,9 +216,6 @@ impl Collector {
             }
             return;
         }
-        if self.collect_dependency_units {
-            self.facts(&value);
-        }
         if value["package_id"].as_str() != Some(&self.selector.package) {
             return;
         }
@@ -420,7 +249,7 @@ impl Collector {
                         self.output.executables.insert(path.into());
                     } else if is_bin {
                         self.output.error.get_or_insert_with(|| {
-                            "Too many or oversized Cargo worker executable paths".into()
+                            "Too many or oversized Cargo player executable paths".into()
                         });
                     }
                 }
@@ -467,44 +296,11 @@ impl Collector {
     }
 }
 
-fn dependency_info_paths(artifacts: &[PathBuf], kinds: &[String]) -> Vec<PathBuf> {
-    let mut paths = BTreeSet::new();
-    for artifact in artifacts {
-        let Some(parent) = artifact.parent() else {
-            continue;
-        };
-        let Some(stem) = artifact.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let candidate = parent.join(format!("{stem}.d"));
-        if candidate.is_file() {
-            paths.insert(candidate);
-        }
-        if let Some(stem) = stem.strip_prefix("lib") {
-            let candidate = parent.join(format!("{stem}.d"));
-            if candidate.is_file() {
-                paths.insert(candidate);
-            }
-        }
-        if kinds.iter().any(|k| k == "custom-build")
-            && let Ok(entries) = fs::read_dir(parent)
-        {
-            for entry in entries.take(64).flatten() {
-                let path = entry.path();
-                if path.extension().is_some_and(|ext| ext == "d") && path.is_file() {
-                    paths.insert(path);
-                }
-            }
-        }
-    }
-    paths.into_iter().collect()
+fn setup(error: std::io::Error) -> BuildError {
+    BuildError::Setup(error.to_string())
 }
 
-fn setup(error: std::io::Error) -> ScriptError {
-    ScriptError::Setup(error.to_string())
-}
-
-pub fn native_host(verbose: &str) -> Result<String, ScriptError> {
+pub fn native_host(verbose: &str) -> Result<String, BuildError> {
     let hosts: Vec<_> = verbose
         .lines()
         .filter_map(|line| line.strip_prefix("host: "))
@@ -521,31 +317,14 @@ pub fn native_host(verbose: &str) -> Result<String, ScriptError> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     };
     if hosts.len() != 1 || !compatible(hosts[0]) {
-        return Err(ScriptError::Setup(
+        return Err(BuildError::Setup(
             "Selected rustc -vV did not report one host compatible with this engine process".into(),
         ));
     }
     Ok(hosts[0].into())
 }
 
-pub(crate) fn build_script(host: &str) -> String {
-    format!(
-        r#"fn main() {{
-    // This guard reads no package files beyond itself. Without an explicit
-    // input Cargo treats diagnostic logs/ownership markers as build inputs.
-    println!("cargo:rerun-if-changed=build.rs");
-    let host = std::env::var("HOST").expect("Cargo HOST");
-    let target = std::env::var("TARGET").expect("Cargo TARGET");
-    assert!(host == {host:?} && target == host,
-        "MODULE_ENGINE_NATIVE_TARGET_REQUIRED: expected HOST=TARGET={{}}, got HOST={{}} TARGET={{}}; remove foreign build.target/CARGO_BUILD_TARGET", {host:?}, host, target);
-    println!("cargo:rustc-env={HOST_KEY}={{host}}");
-    println!("cargo:rustc-env={TARGET_KEY}={{target}}");
-}}
-"#
-    )
-}
-
-fn validate_native_executable(path: &Path) -> Result<(), ScriptError> {
+fn validate_native_executable(path: &Path) -> Result<(), BuildError> {
     let mut file = fs::File::open(path).map_err(setup)?;
     let mut header = [0_u8; 64];
     file.read_exact(&mut header).map_err(setup)?;
@@ -564,7 +343,7 @@ fn validate_native_executable(path: &Path) -> Result<(), ScriptError> {
     #[cfg(not(windows))]
     let valid = elf_header_matches(&header, std::env::consts::ARCH);
     if !valid {
-        return Err(ScriptError::Compile("Cargo product is not a native executable for this engine process; it will not be executed".into()));
+        return Err(BuildError::Compile("Cargo product is not a native executable for this engine process; it will not be executed".into()));
     }
     Ok(())
 }
@@ -607,14 +386,13 @@ mod tests {
         let guard = TestArtifactGuard::new(&std::env::temp_dir(), "cargo-products").unwrap();
         let manifest = guard.path().join("Cargo.toml");
         fs::write(&manifest, "owned manifest").unwrap();
-        let selector = Selector::from_metadata(
-            &json!({
-                "resolve":{"root":"worker-id"},
-                "packages":[{"id":"worker-id", "name":"worker", "manifest_path":manifest}]
-            })
+        let selector = Selector::workspace_binary(
+            &json!({"packages":[{"id":"player-id", "name":"player", "manifest_path":manifest,
+                "targets":[{"name":"player","kind":["bin"]}]}]})
             .to_string(),
             &manifest,
-            "worker",
+            "player",
+            "player",
         )
         .unwrap();
         (guard, selector)
@@ -631,39 +409,10 @@ mod tests {
         collector.feed(b"\n");
     }
 
-    #[test]
-    fn dependency_variants_keep_all_products_independent_of_cargo_event_order() {
-        let (guard, selector) = fixture();
-        let first = guard.path().join("libequivalent-host.rlib");
-        let second = guard.path().join("libequivalent-target.rlib");
-        for reverse in [false, true] {
-            let mut collector = Collector::new(selector.clone());
-            let events = [(&first, false), (&second, true)];
-            for index in if reverse { [1, 0] } else { [0, 1] } {
-                let (path, fresh) = events[index];
-                feed(
-                    &mut collector,
-                    json!({"reason":"compiler-artifact", "package_id":"equivalent-id",
-                    "manifest_path":guard.path().join("Cargo.toml"), "target":{"name":"equivalent","kind":["lib"]},
-                    "filenames":[path],"fresh":fresh}),
-                );
-            }
-            let unit = &collector.output.units[0];
-            assert_eq!(
-                unit.artifacts.iter().cloned().collect::<BTreeSet<_>>(),
-                BTreeSet::from([first.clone(), second.clone()])
-            );
-            assert!(
-                !unit.fresh,
-                "a rebuilt variant must not be hidden by a fresh event"
-            );
-        }
-    }
-
     fn proof(collector: &mut Collector, host: &str, target: &str) {
         feed(
             collector,
-            json!({"reason":"build-script-executed", "package_id":"worker-id",
+            json!({"reason":"build-script-executed", "package_id":"player-id",
             "env":[[HOST_KEY,host],[TARGET_KEY,target]],"out_dir":"unused"}),
         );
         feed(
@@ -715,7 +464,7 @@ mod tests {
         feed(&mut collector, artifact(&selector, &actual));
         proof(&mut collector, "native", "native");
         let output = collector.finish();
-        assert!(output.units.is_empty());
+        assert_eq!(output.products.len(), 2);
         assert_eq!(
             output.executable("native", &target).unwrap(),
             actual.canonicalize().unwrap()
@@ -739,7 +488,7 @@ mod tests {
         let (guard, selector) = fixture();
         let path = guard.path().join("one");
         let own = artifact(&selector, &path);
-        let mut collector = Collector::new(selector);
+        let mut collector = Collector::executable_only(selector);
         let mut dependency = own.clone();
         dependency["package_id"] = "dependency-id".into();
         feed(&mut collector, dependency);
@@ -768,7 +517,7 @@ mod tests {
     #[test]
     fn missing_ambiguous_and_foreign_proofs_fail_before_executable_execution() {
         let (guard, selector) = fixture();
-        let mut missing = Collector::new(selector.clone());
+        let mut missing = Collector::executable_only(selector.clone());
         proof(&mut missing, "native", "native");
         assert!(
             missing
@@ -778,7 +527,7 @@ mod tests {
                 .to_string()
                 .contains("0 distinct")
         );
-        let mut ambiguous = Collector::new(selector.clone());
+        let mut ambiguous = Collector::executable_only(selector.clone());
         feed(
             &mut ambiguous,
             artifact(&selector, &guard.path().join("one")),
@@ -797,7 +546,7 @@ mod tests {
                 .contains("2 distinct")
         );
         for target in ["foreign", "native"] {
-            let mut invalid = Collector::new(selector.clone());
+            let mut invalid = Collector::executable_only(selector.clone());
             feed(
                 &mut invalid,
                 artifact(&selector, &guard.path().join("does-not-exist")),
@@ -824,18 +573,18 @@ mod tests {
     #[test]
     fn aggregate_stream_is_drained_beyond_log_budget_and_each_line_is_bounded() {
         let (guard, selector) = fixture();
-        let mut collector = Collector::new(selector.clone());
+        let mut collector = Collector::executable_only(selector.clone());
         let line = json!({"reason":"compiler-artifact","package_id":"dependency", "padding":"x".repeat(4096)}).to_string() + "\n";
         for _ in 0..400 {
             collector.feed(line.as_bytes());
         }
-        let own = artifact(&selector, &guard.path().join("late-worker"));
+        let own = artifact(&selector, &guard.path().join("late-player"));
         feed(&mut collector, own.clone());
         proof(&mut collector, "native", "native");
         let result = collector.finish();
         assert!(result.error.is_none());
         assert_eq!(result.executables.len(), 1);
-        let mut oversized = Collector::new(selector);
+        let mut oversized = Collector::executable_only(selector);
         oversized.feed(&vec![b'x'; LINE_LIMIT + 1]);
         oversized.feed(b"\n");
         feed(&mut oversized, own);
@@ -851,7 +600,7 @@ mod tests {
     #[test]
     fn malformed_duplicate_finish_and_unbounded_root_products_are_rejected() {
         let (guard, selector) = fixture();
-        let mut collector = Collector::new(selector.clone());
+        let mut collector = Collector::executable_only(selector.clone());
         collector.feed(b"macro output is not JSON\n{invalid}\n");
         assert!(
             collector
@@ -860,18 +609,18 @@ mod tests {
                 .unwrap()
                 .contains("Invalid Cargo JSON")
         );
-        let mut collector = Collector::new(selector.clone());
+        let mut collector = Collector::executable_only(selector.clone());
         proof(&mut collector, "native", "native");
         feed(
             &mut collector,
             json!({"reason":"build-finished","success":true}),
         );
         assert!(collector.finish().error.unwrap().contains("duplicate"));
-        let mut collector = Collector::new(selector.clone());
+        let mut collector = Collector::executable_only(selector.clone());
         for index in 0..100 {
             feed(
                 &mut collector,
-                artifact(&selector, &guard.path().join(format!("worker{index}"))),
+                artifact(&selector, &guard.path().join(format!("player{index}"))),
             );
         }
         let result = collector.finish();
@@ -887,7 +636,7 @@ mod tests {
         fs::write(&outside, b"not an executable").unwrap();
         let target = guard.path().join("target");
         fs::create_dir(&target).unwrap();
-        let mut collector = Collector::new(selector.clone());
+        let mut collector = Collector::executable_only(selector.clone());
         feed(&mut collector, artifact(&selector, &outside));
         proof(&mut collector, "native", "native");
         assert!(
@@ -926,9 +675,9 @@ mod tests {
         fs::create_dir(&target).unwrap();
         let outside = guard.path().join("outside");
         fs::write(&outside, "external file").unwrap();
-        let link = target.join("worker");
+        let link = target.join("player");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
-        let mut collector = Collector::new(selector.clone());
+        let mut collector = Collector::executable_only(selector.clone());
         feed(&mut collector, artifact(&selector, &link));
         proof(&mut collector, "native", "native");
         assert!(
@@ -963,7 +712,7 @@ mod tests {
     #[test]
     fn rendered_compiler_errors_remain_readable_and_bounded_at_utf8_boundaries() {
         let (_guard, selector) = fixture();
-        let mut collector = Collector::new(selector);
+        let mut collector = Collector::executable_only(selector);
         feed(
             &mut collector,
             json!({"reason":"compiler-message", "package_id":"dependency", "message":{"rendered":"error: unknown name\n --> user_program.rs:3:5\n"}}),

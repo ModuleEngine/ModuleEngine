@@ -1,4 +1,4 @@
-//! Headless, functional controls for the Rust prototype comparison. No benchmark
+//! Headless, functional controls for the native game contract checks. No benchmark
 //! and no use of an installed player's user profile.
 #![cfg(all(
     windows,
@@ -190,51 +190,110 @@ fn garden(dir: &Path) -> Vec<Value> {
 
 const CONTROLLER: &str = "game-controller";
 
-// Retain the authored counter, Hit reader, interact command and sound. Add a
-// read-only query after them so a missing physics provider cannot go unnoticed.
-const PROBE: &str = r#"
-    use module_engine_core::{PhysicsQuery, PhysicsQueryFilter, PhysicsQueryResult};
-    let query = PhysicsQuery::Ray {
-        origin:[0.,0.75,0.], direction:[1.,0.,0.], max_distance:10.,
-        filter:PhysicsQueryFilter::default(),
-    };
-    let Ok(PhysicsQueryResult::Hit(Some(hit))) = ctx.query_physics(&query) else {
-        panic!("expected live Rapier hit");
-    };
-    ctx.emit_event(serde_json::json!({"prototype.ray":{"object":hit.object}}));
+struct RayProbe;
+impl module_engine_core::ExecutableSystem for RayProbe {
+    fn step(
+        &mut self,
+        ctx: &mut module_engine_core::SystemContext<'_>,
+        _: &mut Value,
+    ) -> Result<(), String> {
+        use module_engine_core::{PhysicsQuery, PhysicsQueryFilter, PhysicsQueryResult};
+        let query = PhysicsQuery::Ray {
+            origin: [0., 0.75, 0.],
+            direction: [1., 0., 0.],
+            max_distance: 10.,
+            filter: PhysicsQueryFilter::default(),
+        };
+        let PhysicsQueryResult::Hit(Some(hit)) = ctx
+            .query_physics(&query)
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("Expected a live Rapier hit".into());
+        };
+        ctx.events.push(module_engine_core::GameEvent::new(
+            "native.ray",
+            json!({"object":hit.object}),
+        ));
+        Ok(())
+    }
 }
-"#;
 
-fn arena(root: &Path, package: &Path, build: bool) -> GameHost {
-    let mut document =
-        module_engine_two_arenas::document_with_rapier(demo_document(WorldKind::Ecs));
-    document.root.nodes.retain(|node| node.id == "world");
-    document.root.edges.clear();
-    document.engine.enabled_modules.insert("world.ecs".into());
-    let source = document.custom_sources.get_mut(CONTROLLER).unwrap();
-    *source = format!("{}{PROBE}", source.trim_end().strip_suffix('}').unwrap());
-    let composition = module_engine_player::composition_at(root).unwrap();
-    composition
-        .capture_lock(
-            &document,
-            ProfileIdentity::from_payload("prototype.arena", "1", &json!({"headless":true}))
-                .unwrap(),
-            Some(SdkIdentity::current()),
+fn arena(root: &Path, package: &Path, reopened: bool) -> GameHost {
+    let mut document = if reopened {
+        let bytes = fs::read(package.join("native-project.json")).unwrap();
+        let document: module_engine_core::GraphDocument = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&document).unwrap(),
+            bytes,
+            "Typed native project and exact pins must round-trip"
+        );
+        document
+    } else {
+        let mut document =
+            module_engine_two_arenas::document_with_rapier(demo_document(WorldKind::Ecs));
+        document.root.nodes.retain(|node| node.id == "world");
+        document.root.edges.clear();
+        document.engine.enabled_modules.insert("world.ecs".into());
+        document
+    };
+    let composition = module_engine_player::composition_with(root, |_, systems| {
+        systems.register(
+            module_engine_core::SystemDescriptor {
+                id: "fixture.native_ray".into(),
+                state_schema: "fixture.native_ray/1".into(),
+                ports: vec![],
+                components: vec![],
+                requires: vec![],
+            },
+            |_| Ok(Box::new(RayProbe)),
         )
-        .unwrap()
-        .apply_to(&mut document);
+    })
+    .unwrap();
+    if !reopened {
+        document
+            .game
+            .as_mut()
+            .unwrap()
+            .execution
+            .stages
+            .push(module_engine_core::SystemStage {
+                name: "Native physics query".into(),
+                nodes: vec![module_engine_core::SystemNode {
+                    id: "native-ray".into(),
+                    module: "fixture.native_ray".into(),
+                    params: json!({}),
+                    bindings: Default::default(),
+                    after: vec![],
+                }],
+            });
+        composition
+            .capture_lock(
+                &document,
+                ProfileIdentity::from_payload("prototype.arena", "1", &json!({"headless":true}))
+                    .unwrap(),
+                Some(SdkIdentity::current()),
+            )
+            .unwrap()
+            .apply_to(&mut document);
+        fs::write(
+            package.join("native-project.json"),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+    }
+    composition
+        .validate_lock(&document, Some(&SdkIdentity::current()))
+        .unwrap();
     GameHost::build(
         document,
         composition,
         HostOptions {
             asset_root: package.into(),
             backend_root: None,
-            compile_root: build.then(|| root.into()),
             render: RenderMode::Headless {
                 world_node: "world".into(),
             },
             services: Default::default(),
-            script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
             services_enabled: false,
         },
         None,
@@ -272,12 +331,12 @@ fn combat(mut host: GameHost) -> Vec<Value> {
             hits += 1;
             struck |= event.payload["attacker"] == 1;
         }
-        let controller = host.slots[CONTROLLER].lock().unwrap().state().unwrap();
+        let controller = host.session.system_states()[CONTROLLER].clone();
         assert_eq!(controller, json!({"ticks":tick+1,"hits":hits}));
         assert_eq!(
             events
                 .iter()
-                .filter(|e| e.name == "prototype.ray" && e.payload["object"] == 1002)
+                .filter(|e| e.name == "native.ray" && e.payload["object"] == 1002)
                 .count(),
             1
         );
@@ -316,8 +375,8 @@ fn save_rows(out: &Path, name: &str, rows: &[Value]) {
 }
 
 #[test]
-#[ignore = "Queue only: isolated profiles and a real Custom compilation"]
-fn rust_prototype_routes() {
+#[ignore = "Queue only: isolated profiles and native game/physics execution"]
+fn native_game_routes() {
     assert!(env::var_os("MODULE_ENGINE_QUEUE_SOURCE").is_some());
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -328,40 +387,31 @@ fn rust_prototype_routes() {
     assert_eq!(parent.canonicalize().unwrap(), parent);
     let output = parent.join("rust-routes");
     let package = output.join("package");
-    // Entity lifetime tokens are allocated by a process-global counter. Give
-    // both hosts the same starting sequence. Never mask tokens in the journal.
-    const REPLAY: &str = "MODULE_ENGINE_PROTOTYPE_REPLAY";
-    let here = env::current_exe().unwrap();
-    assert!(
-        here.canonicalize()
-            .unwrap()
-            .starts_with(root.join("target"))
-    );
+    // Separate test processes retain the actual entity-lifetime tokens rather
+    // than normalizing them away for a replay comparison.
+    const REPLAY: &str = "MODULE_ENGINE_NATIVE_ROUTES_REPLAY";
     if let Some(value) = env::var_os(REPLAY) {
         assert_eq!(value, env::var_os("MODULE_ENGINE_QUEUE_SOURCE").unwrap());
         assert_eq!(package.canonicalize().unwrap(), package);
-        let replay = output.join("arena-precompiled.json");
-        assert!(!replay.exists());
+        assert!(!output.join("arena-reopened.json").exists());
         save_rows(
             &output,
-            "arena-precompiled.json",
-            &combat(arena(&root, &package, false)),
+            "arena-reopened.json",
+            &combat(arena(&root, &package, true)),
         );
         return;
     }
     fs::create_dir(&output).unwrap();
     fs::create_dir(&package).unwrap();
-    let host = arena(&root, &package, true);
-    host.slots[CONTROLLER]
-        .lock()
-        .unwrap()
-        .export_precompiled(&package.join("scripts").join(CONTROLLER))
-        .unwrap();
-    save_rows(&output, "arena-authored.json", &combat(host));
-    let result = std::process::Command::new(here)
+    save_rows(
+        &output,
+        "arena-native.json",
+        &combat(arena(&root, &package, false)),
+    );
+    let result = std::process::Command::new(env::current_exe().unwrap())
         .args([
             "--exact",
-            "rust_prototype_routes",
+            "native_game_routes",
             "--ignored",
             "--nocapture",
             "--test-threads=1",
@@ -369,7 +419,11 @@ fn rust_prototype_routes() {
         .env(REPLAY, env::var_os("MODULE_ENGINE_QUEUE_SOURCE").unwrap())
         .status()
         .unwrap();
-    assert!(result.success() && output.join("arena-precompiled.json").is_file());
+    assert!(result.success() && output.join("arena-reopened.json").is_file());
+    assert_eq!(
+        fs::read(output.join("arena-native.json")).unwrap(),
+        fs::read(output.join("arena-reopened.json")).unwrap()
+    );
     save_rows(&output, "garden-a.json", &garden(&output.join("g1-a")));
     save_rows(&output, "garden-b.json", &garden(&output.join("g1-b")));
 }

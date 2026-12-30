@@ -1,7 +1,6 @@
 use crate::InstallContext;
 use module_engine_core::{CompositionContext, ModuleRegistry, SystemRegistry};
 use module_engine_host_services::HostServiceRegistry;
-use module_engine_script::ScriptRuntimeRegistry;
 use std::{collections::BTreeSet, path::Path};
 
 pub fn compiled_features() -> BTreeSet<String> {
@@ -31,14 +30,13 @@ pub fn composition_with(
 
 /// Assemble a native game's catalog from Core, the compiled packages, and
 /// the game's registrations. Unlike the stock player this does not install
-/// the spin example or the compatibility Rust update system.
+/// the spin example.
 pub fn native_game_with(
     root: &Path,
     install: impl FnOnce(&mut ModuleRegistry, &mut SystemRegistry) -> Result<(), String>,
 ) -> Result<CompositionContext, String> {
     let features = compiled_features();
-    let mut modules =
-        modules_for_features(ModuleRegistry::builtin_without_scripts(), root, &features)?;
+    let mut modules = modules_for_features(ModuleRegistry::builtin(), root, &features)?;
     let mut systems = native_systems(&features)?;
     install(&mut modules, &mut systems)?;
     with_animation(modules, systems, &features)
@@ -118,81 +116,7 @@ fn systems_for_features(features: &BTreeSet<String>) -> Result<SystemRegistry, S
     let mut systems = SystemRegistry::builtin();
     crate::source_modules::install(&mut systems)?;
     InstallContext::Systems(&mut systems).install_selected(features)?;
-    InstallContext::Systems(&mut systems).install_rust_custom()?;
     Ok(systems)
-}
-
-/// Editor Play and export accept authored input. Standalone packages use
-/// `packaged_script_runtimes` and never install this compiler-capable provider.
-pub fn script_runtime_registry() -> Result<ScriptRuntimeRegistry, String> {
-    static RUNTIMES: std::sync::OnceLock<Result<ScriptRuntimeRegistry, String>> =
-        std::sync::OnceLock::new();
-    RUNTIMES
-        .get_or_init(|| {
-            let mut runtimes = ScriptRuntimeRegistry::default();
-            module_engine_script::install_rust_runtime(&mut runtimes)?;
-            Ok(runtimes)
-        })
-        .clone()
-}
-
-pub(crate) fn packaged_script_runtimes(
-    modules: &ModuleRegistry,
-) -> Result<ScriptRuntimeRegistry, String> {
-    let mut runtimes = ScriptRuntimeRegistry::default();
-    if modules
-        .descriptors()
-        .iter()
-        .any(|module| module.script_mode() == Some(module_engine_core::ScriptMode::Update))
-    {
-        InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
-    }
-    Ok(runtimes)
-}
-
-#[cfg(test)]
-#[test]
-fn native_catalog_skips_script_contracts_sources_and_worker_provider() {
-    let modules = ModuleRegistry::builtin_without_scripts();
-    let stock = ModuleRegistry::builtin();
-    for id in ["custom.rust", "custom.rust.update"] {
-        assert!(stock.descriptor(id).is_some());
-        assert!(stock.delivery_source(id).is_some());
-        assert!(modules.descriptor(id).is_none());
-        assert!(modules.module_version(id).is_none());
-        assert!(modules.delivery_source(id).is_none());
-        assert!(modules.capability_metadata(id).is_none());
-    }
-    assert!(
-        packaged_script_runtimes(&modules)
-            .unwrap()
-            .resolve()
-            .is_err()
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn packaged_registry_rejects_both_compiler_inputs_before_opening_an_sdk() {
-    use module_engine_script::ScriptInput;
-    let registry = packaged_script_runtimes(&ModuleRegistry::builtin()).unwrap();
-    let runtime = registry.resolve().unwrap();
-    let sdk = Path::new("Cargo.toml"); // An ordinary file, not an SDK root.
-    let cancelled = std::sync::atomic::AtomicBool::new(false);
-    for input in [
-        ScriptInput::Authored {
-            sdk,
-            source: "",
-            programs: None,
-            cancelled: &cancelled,
-        },
-        ScriptInput::Export { sdk, source: "" },
-    ] {
-        assert_eq!(
-            runtime.prepare(input).unwrap_err(),
-            "The packaged Rust runtime accepts only precompiled workers"
-        );
-    }
 }
 
 pub fn service_registry() -> Result<HostServiceRegistry, String> {
@@ -330,5 +254,17 @@ mod state_root_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_catalog_has_no_retired_executable_contract_or_delivery_source() {
+    let modules = ModuleRegistry::builtin();
+    for id in ["custom.rust", "custom.rust.update"] {
+        assert!(modules.descriptor(id).is_none());
+        assert!(modules.module_version(id).is_none());
+        assert!(modules.delivery_source(id).is_none());
+        assert!(modules.capability_metadata(id).is_none());
     }
 }

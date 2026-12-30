@@ -166,7 +166,7 @@ def main():
     if args.phase=='smoke':
         for config in suite:config.update(warmup=1,trace_full=True)
         # Same live work, only irrelevant catalog count changes. Actual wire
-        # bytes are retained; the historical 1 MiB limit is not enlarged in Custom.
+        # Keep the historical 1 MiB limit in the synthetic model.
         suite.extend(dict(instances=1,work='fixed',sources='same',read='dynamic',resources=n,warmup=1,trace_full=True,profile='catalog-boundary')
                      for n in [16000,40000])
     tool=root/'scripts/rust_prototypes/p0_journal.py'

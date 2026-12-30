@@ -141,11 +141,9 @@ pub trait RendererAdapter: Send + Sync {
         &self,
         node: &Node,
         document: &GraphDocument,
-        registry: &ModuleRegistry,
+        _registry: &ModuleRegistry,
     ) -> Value {
-        let mut node = node.clone();
-        strip_script_layout(&mut node, registry);
-        self.configuration_key(&node, document)
+        self.configuration_key(node, document)
     }
 
     fn dependency_revision(
@@ -200,23 +198,8 @@ pub fn renderer_node_configuration(node: &Node) -> Value {
         }
     }
     let mut node = node.clone();
-    strip_script_layout(&mut node, ModuleRegistry::builtin_ref());
     normalize_canvas(&mut node);
     serde_json::to_value(node).expect("Node contains portable JSON")
-}
-
-fn strip_script_layout(node: &mut Node, registry: &ModuleRegistry) {
-    if registry.script_mode(&node.module).is_some()
-        && let Some(params) = node.params.as_object_mut()
-    {
-        params.remove("code_layout");
-        params.remove("code_layout_keys");
-    }
-    if let Some(graph) = &mut node.subgraph {
-        for child in &mut graph.nodes {
-            strip_script_layout(child, registry);
-        }
-    }
 }
 
 fn reject_unsupported_controls(controls: &RenderOverrides) -> Result<(), RendererError> {

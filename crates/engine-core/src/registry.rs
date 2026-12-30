@@ -1,4 +1,4 @@
-use crate::builtin_contracts::{SCENE_EXTRACT_ID, SCRIPT_SCALAR_ID, SCRIPT_UPDATE_ID};
+use crate::builtin_contracts::SCENE_EXTRACT_ID;
 use crate::{
     DefaultRendererAdapter, EcsWorld, FrameRenderer, GraphDocument, Node, ObjectsWorld,
     RendererAdapter, SoftwareRenderer, WorldCommand, WorldKind, WorldObject, WorldProvider,
@@ -16,20 +16,12 @@ pub struct PortDescriptor {
     pub required: bool,
 }
 
-/// Execution shape of a source-backed script node. The host binds its provider.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScriptMode {
-    Scalar,
-    Update,
-}
-
 /// Behavior declared by the installed module, independent of its persisted ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleRole {
     Renderer,
     SceneSource,
     ViewportOutput,
-    ScriptRuntime(ScriptMode),
     /// Consumes the extended Core render component contracts.
     RenderComponents,
     ScalarValue,
@@ -60,13 +52,6 @@ pub struct ModuleDescriptor {
 impl ModuleDescriptor {
     pub fn has_role(&self, role: ModuleRole) -> bool {
         self.roles.contains(&role)
-    }
-
-    pub fn script_mode(&self) -> Option<ScriptMode> {
-        self.roles.iter().find_map(|role| match role {
-            ModuleRole::ScriptRuntime(mode) => Some(*mode),
-            _ => None,
-        })
     }
 
     fn with_roles(mut self, roles: impl IntoIterator<Item = ModuleRole>) -> Self {
@@ -110,7 +95,6 @@ impl Default for WorldMetadata {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliverySourceKind {
-    Rust,
     Hlsl,
 }
 
@@ -145,16 +129,6 @@ impl ModuleRegistry {
 
     /// Create the installed source registry for this prototype.
     pub fn builtin() -> Self {
-        Self::build_builtin::<true>()
-    }
-
-    /// Core providers for a native application that does not use script nodes.
-    /// Script contracts, delivery sources and metadata are omitted together.
-    pub fn builtin_without_scripts() -> Self {
-        Self::build_builtin::<false>()
-    }
-
-    fn build_builtin<const SCRIPTS: bool>() -> Self {
         let mut registry = Self {
             descriptors: vec![],
             world_factories: BTreeMap::new(),
@@ -215,18 +189,7 @@ impl ModuleRegistry {
             )
             .with_roles([ModuleRole::ClockTime]),
         ]);
-        if SCRIPTS {
-            registry.descriptors.push(
-                module(
-                    SCRIPT_SCALAR_ID,
-                    "Custom Rust",
-                    "Host-evaluated supported Rust expressions; unsupported source remains explicit.",
-                    vec![pin("time", "Scalar", false), pin("base", "Scalar", false)],
-                    vec![pin("value", "Scalar", false)],
-                )
-                .with_roles([ModuleRole::ScriptRuntime(ScriptMode::Scalar)]),
-            );
-        }
+
         registry.descriptors.extend([
             module(
                 "interface.input",
@@ -253,23 +216,7 @@ impl ModuleRegistry {
             "render.software3d".into(),
             Arc::new(crate::backend::SoftwareRendererAdapter),
         );
-        if SCRIPTS {
-            registry.descriptors.push(module(
-                SCRIPT_UPDATE_ID,
-                "Custom update",
-                "Compiled Rust produces portable world and renderer commands for the current frame.",
-                vec![],
-                vec![
-                    pin("world", "WorldCommands", false),
-                    pin("render", "RenderCommands", false),
-                ],
-            ).with_roles([ModuleRole::ScriptRuntime(ScriptMode::Update)]));
-            for id in [SCRIPT_SCALAR_ID, SCRIPT_UPDATE_ID] {
-                registry
-                    .declare_delivery_source(id, DeliverySourceKind::Rust)
-                    .expect("registered built-in source module");
-            }
-        }
+
         registry
             .register_module(crate::motion_property_module())
             .expect("unique gameplay schema module");
@@ -356,12 +303,6 @@ impl ModuleRegistry {
                 vec![Route::RootGraph],
             ),
             (
-                SCRIPT_SCALAR_ID,
-                Owner::Engine,
-                Kind::SourceContract,
-                vec![Route::RootGraph, Route::RustSource],
-            ),
-            (
                 "interface.input",
                 Owner::Engine,
                 Kind::SourceContract,
@@ -372,12 +313,6 @@ impl ModuleRegistry {
                 Owner::Engine,
                 Kind::SourceContract,
                 vec![Route::RootGraph, Route::RenderGraph],
-            ),
-            (
-                SCRIPT_UPDATE_ID,
-                Owner::Engine,
-                Kind::ExecutableSystem,
-                vec![Route::RootGraph, Route::ExecutionGraph, Route::RustSource],
             ),
             (
                 "game.motion",
@@ -398,9 +333,6 @@ impl ModuleRegistry {
                 vec![Route::RootGraph],
             ),
         ] {
-            if !SCRIPTS && matches!(id, SCRIPT_SCALAR_ID | SCRIPT_UPDATE_ID) {
-                continue;
-            }
             let descriptor = registry
                 .descriptor(id)
                 .expect("Installed built-in contract");
@@ -432,10 +364,6 @@ impl ModuleRegistry {
     pub fn has_role(&self, id: &str, role: ModuleRole) -> bool {
         self.descriptor(id)
             .is_some_and(|descriptor| descriptor.has_role(role))
-    }
-
-    pub fn script_mode(&self, id: &str) -> Option<ScriptMode> {
-        self.descriptor(id)?.script_mode()
     }
 
     pub fn module_version(&self, id: &str) -> Option<&str> {
@@ -595,18 +523,7 @@ impl ModuleRegistry {
 
     /// Register a pass contract. Its parent renderer owns execution.
     pub fn register_module(&mut self, descriptor: ModuleDescriptor) -> Result<(), String> {
-        if descriptor
-            .roles
-            .iter()
-            .filter(|role| matches!(role, ModuleRole::ScriptRuntime(_)))
-            .count()
-            > 1
-        {
-            return Err(format!(
-                "Module '{}' declares multiple script modes",
-                descriptor.id
-            ));
-        }
+        crate::graph::validate_native_module(&descriptor.id)?;
         for schema in &descriptor.properties {
             crate::validate_property_schema(schema)?;
         }
@@ -875,6 +792,33 @@ mod tests {
     }
 
     #[test]
+    fn native_registry_has_no_retired_rust_nodes_sources_or_script_contracts() {
+        let mut registry = ModuleRegistry::builtin();
+        let mut systems = crate::SystemRegistry::builtin();
+        for id in ["custom.rust", "custom.rust.update"] {
+            assert!(registry.descriptor(id).is_none());
+            assert!(registry.delivery_source(id).is_none());
+            assert!(registry.capability_metadata(id).is_none());
+            let mut reserved = registry.descriptor("scalar.value").unwrap().clone();
+            reserved.id = id.into();
+            assert!(
+                registry
+                    .register_module(reserved)
+                    .unwrap_err()
+                    .contains("legacy Custom Rust")
+            );
+            assert!(
+                systems
+                    .install_module(id, "1")
+                    .unwrap_err()
+                    .contains("legacy Custom Rust")
+            );
+        }
+        assert!(registry.descriptor("scalar.value").is_some());
+        assert!(registry.descriptor("clock.time").is_some());
+    }
+
+    #[test]
     fn failed_factory_keeps_metadata_and_dependency_repair_without_creating_a_device() {
         let mut registry = ModuleRegistry::builtin();
         let revisions = Arc::new(AtomicU64::new(0));
@@ -941,7 +885,7 @@ mod tests {
         node.subgraph = Some(Box::new(Graph {
             nodes: vec![make_node(
                 "custom",
-                SCRIPT_SCALAR_ID,
+                "gpu.custom",
                 "Custom",
                 [8., 9.],
                 json!({"source_id":"effect","code_layout":{"x":4},"code_layout_keys":["x"]}),
@@ -955,7 +899,6 @@ mod tests {
         let child = &mut node.subgraph.as_mut().unwrap().nodes[0];
         child.label = "Renamed".into();
         child.position = [-4., 8.];
-        child.params["code_layout"] = json!({"x":99});
         assert_eq!(renderer_node_configuration(&node), original);
         assert_eq!(
             DefaultRendererAdapter.configuration_key(&node, &document),
@@ -972,24 +915,24 @@ mod tests {
         assert_ne!(renderer_node_configuration(&node), original);
 
         let mut registry = ModuleRegistry::builtin();
-        let mut alias = registry.descriptor(SCRIPT_SCALAR_ID).unwrap().clone();
-        alias.id = "fixture.script-source".into();
+        let mut alias = registry.descriptor("scalar.value").unwrap().clone();
+        alias.id = "fixture.native-source".into();
         registry.register_module(alias).unwrap();
         let adapter = Metadata {
             revision: Arc::new(AtomicU64::new(0)),
         };
         let child = &mut node.subgraph.as_mut().unwrap().nodes[0];
-        child.module = "fixture.script-source".into();
+        child.module = "fixture.native-source".into();
         let baseline = node.clone();
         node.subgraph.as_mut().unwrap().nodes[0].params["code_layout"] = json!({"x": 105});
         assert!(
-            baseline
+            !baseline
                 .subgraph
                 .as_ref()
                 .unwrap()
                 .execution_eq_with_registry(node.subgraph.as_ref().unwrap(), &registry)
         );
-        assert_eq!(
+        assert_ne!(
             adapter.configuration_key_with_registry(&baseline, &document, &registry),
             adapter.configuration_key_with_registry(&node, &document, &registry)
         );

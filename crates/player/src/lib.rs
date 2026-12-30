@@ -16,13 +16,11 @@ pub mod presentations;
 #[cfg(feature = "ui")]
 pub mod script_ui;
 #[cfg(feature = "ui")]
-pub mod settings_check;
-#[cfg(feature = "ui")]
 pub mod ui;
 
 pub use composition::{
     compiled_features, composition_at, composition_for_features, composition_with,
-    native_game_with, script_runtime_registry, service_registry, service_registry_at,
+    native_game_with, service_registry, service_registry_at,
 };
 pub use install::InstallContext;
 #[cfg(feature = "ui")]

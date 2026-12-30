@@ -1300,7 +1300,6 @@ impl AssetWorkspace {
         {
             return Err(format!("Asset destination already exists: {new}"));
         }
-        reject_hardcoded_source(document, &old)?;
         self.validate_mutation_dependencies(document, &manifest)?;
         if manifest
             .assets
@@ -1351,7 +1350,7 @@ impl AssetWorkspace {
             document,
             candidate,
             changes,
-            format!("Move asset: {old} → {new}"),
+            format!("Move asset: {old} в†’ {new}"),
             None,
         )?;
         operation.diagnostics = diagnostics;
@@ -1370,7 +1369,6 @@ impl AssetWorkspace {
             .ok_or_else(|| format!("Unknown asset ID: {id}"))?
             .clone();
         let path = self.editable(&entry.path)?;
-        reject_hardcoded_source(document, &path)?;
         self.validate_mutation_dependencies(document, &manifest)?;
         if manifest
             .assets
@@ -2021,26 +2019,6 @@ fn write_current(path: &Path, bytes: Option<&[u8]>) -> Result<(), String> {
         Ok(())
     }
 }
-fn reject_hardcoded_source(document: &GraphDocument, path: &str) -> Result<(), String> {
-    for (id, source) in &document.custom_sources {
-        if source.contains(path) || source.contains(&path.replace('/', "\\\\")) {
-            return Err(format!(
-                "Rust Custom '{id}' contains a literal asset path; use ScriptContext::asset_path(ID) or update code before moving/deleting {path}"
-            ));
-        }
-        if ["fs::", "File::", "Path::", "include_bytes!", "include_str!"]
-            .iter()
-            .any(|call| source.contains(call))
-            && !source.contains("asset_path")
-        {
-            return Err(format!(
-                "Rust Custom '{id}' accesses files without the asset ID API; computed paths cannot be analyzed safely before moving/deleting {path}. Use ScriptContext::asset_path(ID), or remove/update this dependency first."
-            ));
-        }
-    }
-    Ok(())
-}
-
 #[derive(Clone)]
 struct FileLink {
     target: String,
@@ -2775,7 +2753,6 @@ mod tests {
             crate::EngineBlueprint {
                 root: doc.root.clone(),
                 engine: doc.engine.clone(),
-                custom_sources: doc.custom_sources.clone(),
                 shader_sources: doc.shader_sources.clone(),
                 default_execution: doc.game.as_ref().unwrap().execution.clone(),
                 available_modules: composition.module_versions().into_keys().collect(),
@@ -4670,7 +4647,7 @@ mod tests {
         crate::history::remove_test_directory(&root);
     }
     #[test]
-    fn unsafe_dependency_occupied_target_custom_literal_and_external_changes_do_not_overwrite() {
+    fn unsafe_dependency_occupied_target_and_external_changes_do_not_overwrite() {
         let (root, workspace, mut doc) = fixture();
         write(&root, "assets/textures/a.png", b"a");
         write(&root, "assets/textures/b.png", b"b");
@@ -4686,16 +4663,6 @@ mod tests {
                 .move_asset(&doc, &asset, "../outside.png")
                 .is_err()
         );
-        doc.custom_sources.insert(
-            "literal".into(),
-            "std::fs::read(\"assets/textures/a.png\")".into(),
-        );
-        assert!(
-            workspace
-                .move_asset(&doc, &asset, "assets/new.png")
-                .is_err()
-        );
-        doc.custom_sources.clear();
         write(
             &root,
             "assets/shaders/unsafe.hlsl",

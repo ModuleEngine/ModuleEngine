@@ -9,7 +9,7 @@ The default build enables no optional implementation. Select native packages
 explicitly: `ui`, `arpg`, `puzzle`, `g1`, `vulkan`, `audio`, and `persistence`. A puzzle window uses
 `ui,puzzle,vulkan`; it does not require ARPG or audio. `ui` enables UI callbacks
 only for gameplay packages already selected. Installation includes neutral core
-contracts, the host-bound Custom contract, and the small generic source rotation
+contracts and the small generic source rotation
 example; installed metadata alone never activates an authored module.
 `g1` selects the independent [Crate Garden](../project-g1/README.md) source
 package; its finished-game UI is enabled when `ui` is also selected. Requested
@@ -21,9 +21,9 @@ through the composition callback before metadata is synchronized. The Player's
 ordinary dispatch paths select source UI callbacks by contribution ID.
 
 Use `native_game_with` for a game that installs its own systems on top of Core
-and the compiled native packages. It omits the stock spin example and both
-Custom Rust nodes. A catalog without an update script contract needs no
-precompiled worker provider. Keep `composition_with` when extending the stock
+and the compiled native packages. It omits the stock spin example. Custom Rust
+compilers, child workers and script nodes are retired. Legacy projects that
+require them are rejected before execution. Keep `composition_with` when extending the stock
 catalog. The same catalog must drive the packer and the game.
 
 For a native game outside the stock catalog, use `run_host_with_ui(host, source)`
@@ -47,8 +47,8 @@ and can request a capability-checked application close; the same UI embedded in
 Editor receives no permission to close Editor. See the [UI contract](../../docs/game-ui-tools.md).
 
 An exported package contains `player.json` schema 2, its authored format-4
-project, the selected native executable, required assets, precompiled Custom
-workers, and sealed Vulkan artifacts when used. The manifest records exact
+project, the selected native executable, required assets
+and sealed Vulkan artifacts when used. The manifest records exact
 native features, the SDK data/API fingerprint, and SHA-256 file hashes. Launch
 requires an exact compiled feature match and the project's exact active
 module/schema/state/SDK lock. Normal reads perform no migration and never fill
@@ -159,3 +159,20 @@ frame rate: unchanged poses remain suppressed, unsupported transforms snap, and
 render/projection failures retain the last-good frame. `service_diagnostics_final`
 preserves final diagnostics from this Player instance, independently of another
 Editor or CLI instance's audio/persistence results.
+
+## Native menus and settings
+
+Native applications can call `GameHost::set_player_menu` for an exact scheduled
+system instance and `GameHost::request_player_settings` for validated local
+choices. Invalid menu descriptions, owners or renderer choices preserve the
+last accepted data. The existing native menu renderer and preference owner
+remain separate from gameplay saves. The former `--settings-check` diagnostic
+for sealed Rust workers is retired. Native controller replay reads ordinary
+system state; its baseline identifies native Two Arenas and does not reuse
+Custom-worker performance measurements.
+
+Native menu Choice actions are routed only through their accepted scheduled
+owner and item binding. The host stages the bounded choice batch before a game
+tick and publishes it only after a native tick commits. Rejected ticks retain
+the previous choices and stored bytes. Gameplay events cannot impersonate the
+reserved preference writer.

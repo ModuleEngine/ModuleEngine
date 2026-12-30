@@ -8,7 +8,7 @@ $checks = @(
     @{ name = 'core'; package = 'module-engine-core'; args = @('tick_data_tests::') },
     @{ name = 'arpg'; package = 'module-engine-arpg'; args = @() },
     @{ name = 'bridge'; package = 'module-engine-two-arenas'; args = @(
-        'acceptance::custom_rust_queries_share_the_physics_step_and_rollback', '--exact', '--ignored'
+        'acceptance::arpg_frame_through_physics_and_native_motion_replays_portable_boundaries', '--exact'
     ) }
 )
 foreach ($check in $checks) {
@@ -22,6 +22,6 @@ foreach ($check in $checks) {
         throw "Failed or empty ArpgFrame test run: $($check.name)"
     }
     if ($check.name -eq 'bridge' -and -not (Select-String -LiteralPath $log -Quiet -SimpleMatch 'ArpgFrame bridge: identical boundary/retry state and events')) {
-        throw 'The Custom/Rapier bridge witness is missing'
+        throw 'The native/Rapier bridge witness is missing'
     }
 }

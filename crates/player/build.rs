@@ -6,7 +6,7 @@ fn main() {
         host, target,
         "MODULE_ENGINE_NATIVE_TARGET_REQUIRED: Player requires HOST=TARGET; remove a foreign build.target/CARGO_BUILD_TARGET"
     );
-    // Shared Cargo product collector uses the same proof keys for Custom/Player.
-    println!("cargo:rustc-env=MODULE_ENGINE_WORKER_BUILD_HOST={host}");
-    println!("cargo:rustc-env=MODULE_ENGINE_WORKER_BUILD_TARGET={target}");
+    // Shared Cargo product collector verifies the native Player target.
+    println!("cargo:rustc-env=MODULE_ENGINE_PLAYER_BUILD_HOST={host}");
+    println!("cargo:rustc-env=MODULE_ENGINE_PLAYER_BUILD_TARGET={target}");
 }

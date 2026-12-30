@@ -278,50 +278,36 @@ mod tests {
     }
 
     #[test]
-    fn final_job_drain_stops_real_child_before_releasing_its_test_source_directory() {
-        let registry = Registry::new();
+    fn draining_waits_for_nested_preparation_before_releasing_its_files() {
+        let registry = Arc::new(Registry::new());
         let artifacts =
-            crate::TestArtifactGuard::new(&std::env::temp_dir(), "module-background-process")
-                .unwrap();
+            crate::TestArtifactGuard::new(&std::env::temp_dir(), "native-preparation").unwrap();
         let root = artifacts.path().to_path_buf();
-        let started = root.join("started");
-        let compiler = crate::ScriptCompiler::new(root.clone(), root.join("compile"));
-        std::fs::write(
-            root.join("source.rs"),
-            "retained until the subprocess exits",
-        )
-        .unwrap();
-        let child_root = root.clone();
+        let path = root.join("scene.json");
+        std::fs::write(&path, b"{}").unwrap();
+        let owner = crate::retain_test_artifacts(&path).unwrap();
+        let (start, started) = mpsc::channel();
+        let (stop, stopped) = mpsc::channel();
+        let nested = registry.clone();
         let (result, lease) = registry.spawn(move |cancelled| {
-            let _compiler_scope = compiler;
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "tests::cancelled_compilation_creates_no_candidate_and_owned_process_cancellation_waits_for_exit", "--nocapture"])
-                .env("MODULE_ENGINE_CLEANUP_CHILD", child_root)
-                .env("MODULE_ENGINE_CLEANUP_CHILD_DELAY_MS", "30000");
-            crate::run_bounded(command, vec![], Duration::from_secs(30), cancelled, None).map(|_| ())
+            start.send(()).unwrap();
+            stopped.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(cancelled.load(Ordering::Acquire));
+            nested
+                .spawn(move |_| {
+                    let _owner = owner;
+                    std::fs::read(&path).unwrap()
+                })
+                .0
         });
-        let start = std::time::Instant::now();
-        while !started.is_file() && start.elapsed() < Duration::from_secs(2) {
-            thread::sleep(Duration::from_millis(2));
-        }
-        assert!(
-            started.is_file(),
-            "the registered child must actually start"
-        );
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
         drop(artifacts);
-        assert!(
-            root.join("source.rs").is_file(),
-            "background compiler must retain its fixture lease"
-        );
+        assert!(root.exists());
         drop(lease);
+        stop.send(()).unwrap();
         registry.finish().unwrap();
-        assert!(
-            matches!(result.recv_timeout(Duration::from_secs(2)).unwrap(), Err(crate::ScriptError::Worker(error)) if error.contains("cancelled"))
-        );
+        assert_eq!(result.try_recv().unwrap().try_recv().unwrap(), b"{}");
         crate::finish_artifact_cleanup(Duration::from_secs(5)).unwrap();
-        assert!(
-            !root.exists(),
-            "successful fixture must remove only after the child and compiler close"
-        );
+        assert!(!root.exists());
     }
 }

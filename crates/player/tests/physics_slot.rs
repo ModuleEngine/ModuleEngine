@@ -58,7 +58,6 @@ fn pin(doc: &mut GraphDocument, composition: &CompositionContext) {
 
 fn fixture(provider: Option<&str>) -> GraphDocument {
     let mut doc = demo_document(WorldKind::Ecs);
-    doc.custom_sources.clear();
     doc.root.nodes.retain(|node| {
         matches!(
             node.id.as_str(),
@@ -129,12 +128,10 @@ fn host(doc: GraphDocument, composition: CompositionContext) -> Result<GameHost,
         HostOptions {
             asset_root: ROOT.into(),
             backend_root: None,
-            compile_root: None,
             render: RenderMode::Headless {
                 world_node: "world".into(),
             },
             services: Default::default(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

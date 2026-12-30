@@ -12,13 +12,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "EngineBlueprintWire")]
 pub struct EngineBlueprint {
     pub root: Graph,
     pub engine: EngineConfiguration,
-    /// Engine-owned sources only. Content templates do not supply or replace
-    /// these IDs, and inheriting an Engine does not copy project controllers.
-    pub custom_sources: BTreeMap<String, String>,
     pub shader_sources: BTreeMap<String, String>,
     /// Explicit schedule for New/Empty; absence of a previous game is not a
     /// reason to select a genre. Existing projects retain their own schedule.
@@ -26,6 +23,36 @@ pub struct EngineBlueprint {
     /// Permitted source modules, not an activity list or another version map.
     /// Graph/settings/scheduled systems determine which contracts require pins.
     pub available_modules: BTreeSet<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EngineBlueprintWire {
+    pub root: Graph,
+    pub engine: EngineConfiguration,
+    pub shader_sources: BTreeMap<String, String>,
+    /// Explicit schedule for New/Empty; absence of a previous game is not a
+    /// reason to select a genre. Existing projects retain their own schedule.
+    pub default_execution: ExecutionGraph,
+    /// Permitted source modules, not an activity list or another version map.
+    /// Graph/settings/scheduled systems determine which contracts require pins.
+    pub available_modules: BTreeSet<String>,
+    #[serde(default)]
+    custom_sources: BTreeMap<String, String>,
+}
+impl TryFrom<EngineBlueprintWire> for EngineBlueprint {
+    type Error = String;
+    fn try_from(wire: EngineBlueprintWire) -> Result<Self, String> {
+        if !wire.custom_sources.is_empty() {
+            return Err("Unsupported legacy Custom Rust sources in Engine profile; use a native Cargo game project. Original data was not changed".into());
+        }
+        Ok(Self {
+            root: wire.root,
+            engine: wire.engine,
+            shader_sources: wire.shader_sources,
+            default_execution: wire.default_execution,
+            available_modules: wire.available_modules,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +151,8 @@ impl EngineProfile {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        module_engine_core::validate_native_only_graph(&self.blueprint.root)?;
+        module_engine_core::validate_native_only_execution(&self.blueprint.default_execution)?;
         if let Some(bindings) = &self.bindings {
             if bindings.world_store != WORLD_STORE_CONTRACT {
                 return Err(format!(
@@ -131,11 +160,8 @@ impl EngineProfile {
                     bindings.world_store
                 ));
             }
-            self.identity
-                .validate_payload(&(&self.blueprint, bindings))?;
-        } else {
-            self.identity.validate_payload(&self.blueprint)?;
         }
+        self.validate_blueprint_identity()?;
         self.validate_post_effect_package_reader(&self.blueprint.root)?;
         if self
             .blueprint
@@ -160,6 +186,29 @@ impl EngineProfile {
             }
         }
         Ok(())
+    }
+
+    fn validate_blueprint_identity(&self) -> Result<(), String> {
+        let blueprint = serde_json::to_value(&self.blueprint).map_err(|error| error.to_string())?;
+        let payload = |blueprint: Value| match &self.bindings {
+            Some(bindings) => serde_json::json!([blueprint, bindings]),
+            None => blueprint,
+        };
+        match self.identity.validate_payload(&payload(blueprint.clone())) {
+            Ok(()) => Ok(()),
+            Err(native_error) => {
+                // The only compatibility framing is the old empty source map.
+                // Prove the original exact fingerprint; never repin or admit text.
+                let mut legacy = blueprint;
+                legacy
+                    .as_object_mut()
+                    .ok_or("Engine blueprint must be an object")?
+                    .insert("custom_sources".into(), serde_json::json!({}));
+                self.identity
+                    .validate_payload(&payload(legacy))
+                    .map_err(|_| native_error)
+            }
+        }
     }
 
     fn validate_post_effect_package_reader(&self, graph: &Graph) -> Result<(), String> {
@@ -298,12 +347,7 @@ impl EngineProfile {
             &required.system_state_schemas,
             &lock.system_state_schemas,
         )?;
-        if required.requires_sdk {
-            lock.sdk
-                .as_ref()
-                .ok_or("Active Custom requires a saved exact SDK identity")?
-                .validate()?;
-        }
+
         Ok(())
     }
 
@@ -363,7 +407,6 @@ mod tests {
         EngineBlueprint {
             root: document.root,
             engine: document.engine,
-            custom_sources: document.custom_sources,
             shader_sources: document.shader_sources,
             default_execution: ExecutionGraph::default(),
             available_modules,
@@ -388,6 +431,78 @@ mod tests {
             .unwrap()
             .apply_to(&mut document);
         document
+    }
+
+    #[test]
+    fn empty_legacy_source_framing_preserves_native_profile_identity_across_reload() {
+        let composition = composition();
+        for bound in [false, true] {
+            let mut native = profile(&composition);
+            if bound {
+                native = native.with_world_store_reader().unwrap();
+            }
+            let mut legacy_blueprint = serde_json::to_value(&native.blueprint).unwrap();
+            legacy_blueprint["custom_sources"] = json!({});
+            let payload = match &native.bindings {
+                Some(bindings) => json!([legacy_blueprint, bindings]),
+                None => legacy_blueprint,
+            };
+            native.identity = ProfileIdentity::from_payload(
+                &native.identity.id,
+                &native.identity.version,
+                &payload,
+            )
+            .unwrap();
+            let identity = native.identity.clone();
+            native.validate().unwrap();
+            let encoded = native.document_value().unwrap();
+            assert!(encoded["blueprint"].get("custom_sources").is_none());
+            let mut reloaded: EngineProfile = serde_json::from_value(encoded).unwrap();
+            reloaded.validate().unwrap();
+            assert_eq!(reloaded.identity, identity);
+            reloaded
+                .blueprint
+                .shader_sources
+                .insert("modified".into(), "text".into());
+            assert!(
+                reloaded
+                    .validate()
+                    .unwrap_err()
+                    .contains("fingerprint differs")
+            );
+        }
+    }
+
+    #[test]
+    fn native_blueprint_rejects_retired_sources_and_nested_nodes() {
+        let composition = composition();
+        let original = blueprint(&composition);
+        let mut value = serde_json::to_value(&original).unwrap();
+        value["custom_sources"] = json!({"legacy":"fn old() {}"});
+        assert!(
+            serde_json::from_value::<EngineBlueprint>(value)
+                .unwrap_err()
+                .to_string()
+                .contains("legacy Custom Rust")
+        );
+        let mut value = serde_json::to_value(&original).unwrap();
+        value["custom_sources"] = json!({});
+        assert_eq!(
+            serde_json::from_value::<EngineBlueprint>(value).unwrap(),
+            original
+        );
+        let mut nested = original.clone();
+        nested.root.nodes[2].subgraph.as_mut().unwrap().nodes[0].module = "custom.rust".into();
+        assert!(
+            EngineProfile::new("fixture", "1", nested)
+                .unwrap_err()
+                .contains("legacy Custom Rust")
+        );
+        let mut shader = original;
+        shader
+            .shader_sources
+            .insert("custom".into(), "// HLSL".into());
+        EngineProfile::new("fixture", "1", shader).unwrap();
     }
 
     #[test]
@@ -480,8 +595,14 @@ mod tests {
             |blueprint| blueprint.engine.initialized = true,
             |blueprint| {
                 blueprint
-                    .custom_sources
-                    .insert("engine source".into(), "text".into());
+                    .default_execution
+                    .resources
+                    .push(module_engine_core::SystemResource {
+                        name: "native.fixture".into(),
+                        data_type: "Value".into(),
+                        external: true,
+                        initial: Value::Null,
+                    })
             },
             |blueprint| {
                 blueprint

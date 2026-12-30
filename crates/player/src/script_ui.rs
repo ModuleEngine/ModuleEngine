@@ -1,4 +1,4 @@
-//! Native presentation of validated, author-owned Custom menu descriptions.
+//! Native presentation of validated, native application menu descriptions.
 //! This emits portable input actions; the host remains the setting authority.
 use eframe::egui::{self, Rect};
 use module_engine_core::{

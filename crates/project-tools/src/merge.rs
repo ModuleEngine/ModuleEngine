@@ -238,7 +238,7 @@ fn path_join(path: &str, key: &str) -> String {
     format!("{path}/{}", segment(key))
 }
 fn kind(path: &str) -> String {
-    if path.starts_with("/custom_sources/") || path.starts_with("/shader_sources/") {
+    if path.starts_with("/shader_sources/") {
         "source"
     } else if path.contains("/edges/") {
         "connection"
@@ -780,16 +780,17 @@ mod tests {
             .find(|n| n.id == "base")
             .unwrap()
             .params["value"] = 2.0.into();
-        let source = "fn speed(time:f64, base:f64)->f64 {\n let x = time * 2.0;\n base + x\n}\n";
+        let source =
+            "float speed(float time, float base) {\n float x = time * 2.0;\n return base + x;\n}\n";
         let mut base = base;
-        base.custom_sources.insert("speed".into(), source.into());
-        a.custom_sources
+        base.shader_sources.insert("speed".into(), source.into());
+        a.shader_sources
             .insert("speed".into(), source.replace("2.0", "3.0"));
-        b.custom_sources
+        b.shader_sources
             .insert("speed".into(), source.replace("base + x", "base - x"));
         let result = merge_documents(&base, &a, &b).unwrap();
         assert!(result.is_resolved());
-        let source = &result.document.custom_sources["speed"];
+        let source = &result.document.shader_sources["speed"];
         assert!(source.contains("3.0"));
         assert!(source.contains("base - x"));
         let changes = diff_documents(&base, &result.document).unwrap();
@@ -812,24 +813,24 @@ mod tests {
         b.root
             .edges
             .push(make_edge("clock", "value", "world", "speed"));
-        a.custom_sources
-            .insert("speed".into(), "fn ours() {}".into());
-        b.custom_sources
-            .insert("speed".into(), "fn theirs() {}".into());
+        a.shader_sources
+            .insert("speed".into(), "float ours() {}".into());
+        b.shader_sources
+            .insert("speed".into(), "float theirs() {}".into());
         let mut result = merge_documents(&base, &a, &b).unwrap();
         assert_eq!(result.conflicts.len(), 2);
-        assert_eq!(result.document.custom_sources, base.custom_sources);
+        assert_eq!(result.document.shader_sources, base.shader_sources);
         let index = result
             .conflicts
             .iter()
-            .position(|c| c.path.starts_with("/custom_sources"))
+            .position(|c| c.path.starts_with("/shader_sources"))
             .unwrap();
         assert_eq!(
             result.conflicts[index].ours.as_ref().unwrap().as_str(),
-            Some("fn ours() {}")
+            Some("float ours() {}")
         );
         result.resolve(index, ConflictChoice::Theirs).unwrap();
-        assert_eq!(result.document.custom_sources["speed"], "fn theirs() {}");
+        assert_eq!(result.document.shader_sources["speed"], "float theirs() {}");
         let report =
             std::env::temp_dir().join(format!("merge-{}.json", crate::history::unique_id()));
         result.save(&report).unwrap();

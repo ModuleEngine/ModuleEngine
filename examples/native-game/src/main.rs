@@ -105,7 +105,7 @@ fn run() -> Result<(), String> {
         )
     })?;
     // Defensive check of the prepared native contribution, no change to the game.
-    if host.presentation_id() != Some("g1.presentation") || !host.slots.is_empty() {
+    if host.presentation_id() != Some("g1.presentation") {
         return Err("Prepared host is not native Crate Garden".into());
     }
     match options.mode {

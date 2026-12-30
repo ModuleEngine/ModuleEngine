@@ -1,4 +1,4 @@
-//! Experimental process protocol. Not the production Custom protocol or Player.
+//! Synthetic process protocol for native scheduling comparisons.
 pub mod cpu;
 pub mod runner;
 pub mod synthetic;

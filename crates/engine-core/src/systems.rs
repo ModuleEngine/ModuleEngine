@@ -80,6 +80,7 @@ pub struct SystemDescriptor {
 #[serde(deny_unknown_fields)]
 pub struct SystemNode {
     pub id: String,
+    #[serde(deserialize_with = "crate::graph::deserialize_native_module")]
     pub module: String,
     #[serde(default)]
     pub params: Value,
@@ -843,6 +844,7 @@ impl SystemRegistry {
     }
     /// Install a schema/service owner independently of executable consumers.
     pub fn install_module(&mut self, id: &str, version: &str) -> Result<(), String> {
+        crate::graph::validate_native_module(id)?;
         if id.trim().is_empty() || version.trim().is_empty() {
             return Err("Installed module needs a nonempty ID and implementation version".into());
         }
@@ -894,6 +896,7 @@ impl SystemRegistry {
     where
         F: Fn(&Value) -> Result<Box<dyn ExecutableSystem>, String> + Send + Sync + 'static,
     {
+        crate::graph::validate_native_module(&descriptor.id)?;
         if descriptor.id.trim().is_empty()
             || descriptor.state_schema.trim().is_empty()
             || self.entries.contains_key(&descriptor.id)
@@ -959,8 +962,8 @@ impl SystemRegistry {
     pub fn descriptor(&self, id: &str) -> Option<&SystemDescriptor> {
         self.entries.get(id).map(|(d, _)| d)
     }
-    /// Active component contributions. Source Custom nodes can explicitly
-    /// declare additional component types through params.components.
+    /// Active component contributions. A native system can declare additional
+    /// installed component types through params.components.
     pub fn active_components(&self, graph: &ExecutionGraph) -> Result<BTreeSet<String>, String> {
         self.validate(graph)?;
         let mut result: BTreeSet<String> = ["mesh", "material"]
@@ -1038,6 +1041,7 @@ impl SystemRegistry {
                 return Err("Stages need unique nonempty names".into());
             }
             for node in &stage.nodes {
+                crate::graph::validate_native_module(&node.module)?;
                 if node.id.trim().is_empty() || nodes.contains(&node.id) {
                     return Err("System instances need unique nonempty IDs".into());
                 }
@@ -3379,7 +3383,6 @@ mod tests {
             initial_camera: |_| crate::Camera::default(),
             follow_target: |_| None,
             decorate_snapshot: |_, _| {},
-            script_input: |input| serde_json::to_value(input).unwrap(),
             validate_event: |event| {
                 if event.name == "fixture.changed" && event.payload["accepted"] != json!(true) {
                     return Err("Source event contract rejected".into());

@@ -156,9 +156,6 @@ pub const PLANAR: &str = r###"{
       }
     ]
   },
-  "custom_sources": {
-    "game-controller": "// module-engine-inputs: {}\n// module-engine-state: {\"schema\":\"game.counter.v1\",\"initial\":{\"ticks\":0,\"hits\":0}}\nfn update(ctx: &mut ScriptContext) {\n    let ticks = ctx.state[\"ticks\"].as_u64().unwrap_or(0) + 1;\n    let hits = ctx.state[\"hits\"].as_u64().unwrap_or(0)\n        + ctx.events.iter().filter(|event| event.get(\"Hit\").is_some()).count() as u64;\n    ctx.state[\"ticks\"] = serde_json::json!(ticks);\n    ctx.state[\"hits\"] = serde_json::json!(hits);\n    if ctx.input[\"interact\"].as_bool() == Some(true) {\n        ctx.set_color(1, [250, 180, 75, 255]);\n        ctx.emit_event(serde_json::json!({\"Sound\":{\"cue\":\"hit\",\"object\":1}}));\n    }\n}\n"
-  },
   "shader_sources": {},
   "asset_manifest": {
     "assets": {
@@ -192,8 +189,6 @@ pub const PLANAR: &str = r###"{
   },
   "module_versions": {
     "clock.time": "0.4.0",
-    "custom.rust": "0.4.0",
-    "custom.rust.update": "0.4.0",
     "example.spin": "0.4.0",
     "game.ai": "0.4.0",
     "game.audio": "0.4.0",
@@ -222,7 +217,8 @@ pub const PLANAR: &str = r###"{
     "scene.extract": "0.4.0",
     "viewport.output": "0.4.0",
     "world.ecs": "0.4.0",
-    "world.objects": "0.4.0"
+    "world.objects": "0.4.0",
+    "game.interaction-feedback": "0.4.0"
   },
   "engine_lock": {
     "profile": {
@@ -289,7 +285,6 @@ pub const PLANAR: &str = r###"{
       }
     },
     "system_state_schemas": {
-      "custom.rust.update": "owned-rust-state-v1",
       "game.ai": "game.ai/1",
       "game.audio": "game.audio/1",
       "game.collision": "game.collision/1",
@@ -297,7 +292,8 @@ pub const PLANAR: &str = r###"{
       "game.health": "game.health/1",
       "game.input": "game.input/1",
       "game.movement": "game.movement/1",
-      "game.portals": "game.portals/1"
+      "game.portals": "game.portals/1",
+      "game.interaction-feedback": "game.interaction-feedback/1"
     },
     "sdk": {
       "version": "0.4.0",
@@ -308,8 +304,6 @@ pub const PLANAR: &str = r###"{
     "blueprint": {
       "available_modules": [
         "clock.time",
-        "custom.rust",
-        "custom.rust.update",
         "example.spin",
         "game.ai",
         "game.audio",
@@ -340,7 +334,6 @@ pub const PLANAR: &str = r###"{
         "world.ecs",
         "world.objects"
       ],
-      "custom_sources": {},
       "default_execution": {
         "resources": [],
         "stages": []
@@ -2336,13 +2329,20 @@ pub const PLANAR: &str = r###"{
           ]
         },
         {
-          "name": "Custom game logic",
+          "name": "Interaction feedback",
           "nodes": [
             {
               "id": "game-controller",
-              "module": "custom.rust.update",
+              "module": "game.interaction-feedback",
               "params": {
-                "source_id": "game-controller"
+                "object": 1,
+                "color": [
+                  250,
+                  180,
+                  75,
+                  255
+                ],
+                "cue": "hit"
               },
               "bindings": {
                 "events": "events",
@@ -2364,8 +2364,7 @@ pub const PLANAR: &str = r###"{
       "victory": "assets/audio/victory.wav"
     }
   }
-}
-"###;
+}"###;
 
 pub const RAPIER: &str = r###"{
   "schema_version": 4,
@@ -2523,9 +2522,6 @@ pub const RAPIER: &str = r###"{
       }
     ]
   },
-  "custom_sources": {
-    "game-controller": "// module-engine-inputs: {}\n// module-engine-state: {\"schema\":\"game.counter.v1\",\"initial\":{\"ticks\":0,\"hits\":0}}\nfn update(ctx: &mut ScriptContext) {\n    let ticks = ctx.state[\"ticks\"].as_u64().unwrap_or(0) + 1;\n    let hits = ctx.state[\"hits\"].as_u64().unwrap_or(0)\n        + ctx.events.iter().filter(|event| event.get(\"Hit\").is_some()).count() as u64;\n    ctx.state[\"ticks\"] = serde_json::json!(ticks);\n    ctx.state[\"hits\"] = serde_json::json!(hits);\n    if ctx.input[\"interact\"].as_bool() == Some(true) {\n        ctx.set_color(1, [250, 180, 75, 255]);\n        ctx.emit_event(serde_json::json!({\"Sound\":{\"cue\":\"hit\",\"object\":1}}));\n    }\n}\n"
-  },
   "shader_sources": {},
   "asset_manifest": {
     "assets": {
@@ -2559,8 +2555,6 @@ pub const RAPIER: &str = r###"{
   },
   "module_versions": {
     "clock.time": "0.4.0",
-    "custom.rust": "0.4.0",
-    "custom.rust.update": "0.4.0",
     "example.spin": "0.4.0",
     "game.ai": "0.4.0",
     "game.audio": "0.4.0",
@@ -2589,7 +2583,8 @@ pub const RAPIER: &str = r###"{
     "scene.extract": "0.4.0",
     "viewport.output": "0.4.0",
     "world.ecs": "0.4.0",
-    "world.objects": "0.4.0"
+    "world.objects": "0.4.0",
+    "game.interaction-feedback": "0.4.0"
   },
   "engine_lock": {
     "profile": {
@@ -2656,7 +2651,6 @@ pub const RAPIER: &str = r###"{
       }
     },
     "system_state_schemas": {
-      "custom.rust.update": "owned-rust-state-v1",
       "game.ai": "game.ai/1",
       "game.audio": "game.audio/1",
       "game.collision": "game.collision/1",
@@ -2664,7 +2658,8 @@ pub const RAPIER: &str = r###"{
       "game.health": "game.health/1",
       "game.input": "game.input/1",
       "game.movement": "game.movement/1",
-      "game.portals": "game.portals/1"
+      "game.portals": "game.portals/1",
+      "game.interaction-feedback": "game.interaction-feedback/1"
     },
     "sdk": {
       "version": "0.4.0",
@@ -2675,8 +2670,6 @@ pub const RAPIER: &str = r###"{
     "blueprint": {
       "available_modules": [
         "clock.time",
-        "custom.rust",
-        "custom.rust.update",
         "example.spin",
         "game.ai",
         "game.audio",
@@ -2707,7 +2700,6 @@ pub const RAPIER: &str = r###"{
         "world.ecs",
         "world.objects"
       ],
-      "custom_sources": {},
       "default_execution": {
         "resources": [],
         "stages": []
@@ -4804,13 +4796,20 @@ pub const RAPIER: &str = r###"{
           ]
         },
         {
-          "name": "Custom game logic",
+          "name": "Interaction feedback",
           "nodes": [
             {
               "id": "game-controller",
-              "module": "custom.rust.update",
+              "module": "game.interaction-feedback",
               "params": {
-                "source_id": "game-controller"
+                "object": 1,
+                "color": [
+                  250,
+                  180,
+                  75,
+                  255
+                ],
+                "cue": "hit"
               },
               "bindings": {
                 "events": "events",
@@ -4832,5 +4831,4 @@ pub const RAPIER: &str = r###"{
       "victory": "assets/audio/victory.wav"
     }
   }
-}
-"###;
+}"###;

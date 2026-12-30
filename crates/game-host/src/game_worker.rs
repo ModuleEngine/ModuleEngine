@@ -1,5 +1,5 @@
 //! Persistent owner of the interactive Game host. No simulation, GPU work or
-//! script-state lock is performed by the UI-facing methods in this module.
+//! game-state lock is performed by the UI-facing methods in this module.
 use crate::activity::ActivitySnapshot;
 use crate::game_host::{
     GameHost, InterpolatedPresentationAttempt, PendingPresentationIdentity, PresentationProvenance,
@@ -11,7 +11,6 @@ use module_engine_core::{
     Camera, Frame, GameInput, GameState, GraphDocument, ScriptSettingsSnapshot, ScriptUiSnapshot,
     WorldKind,
 };
-use module_engine_script::CompiledScript;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -260,13 +259,6 @@ fn owner_wait(
         .fold(idle, Duration::min)
 }
 
-#[derive(Clone, Debug)]
-pub enum CustomApplyMode {
-    Compatible,
-    Reset,
-    Migrate(Value),
-}
-
 #[derive(Debug)]
 pub enum WorkerCommand {
     /// Stop game mutations before awaiting the current save revision.
@@ -291,20 +283,6 @@ pub enum WorkerCommand {
         authoring: bool,
         request: u64,
     },
-    ApplyCustom {
-        id: String,
-        candidate: Box<CompiledScript>,
-        mode: CustomApplyMode,
-        request: u64,
-        epoch: u64,
-    },
-    ApplyRejected {
-        id: String,
-        source: String,
-        mode: CustomApplyMode,
-        request: u64,
-        epoch: u64,
-    },
     InvalidateContent,
 }
 
@@ -312,7 +290,6 @@ pub enum WorkerCommand {
 pub enum WorkerReplyKind {
     Restart,
     Document,
-    Custom(String),
 }
 #[derive(Clone, Debug)]
 pub struct WorkerReply {
@@ -320,24 +297,6 @@ pub struct WorkerReply {
     pub kind: WorkerReplyKind,
     pub result: Result<(), String>,
 }
-#[derive(Clone, Debug)]
-pub struct CustomSnapshot {
-    /// Opaque identity of the retained slot. Only the owner dereferences it.
-    pub identity: u64,
-    pub instance: String,
-    pub source_id: String,
-    pub source: String,
-    pub state: Value,
-    pub error: Option<String>,
-    pub worker_failure: Option<module_engine_script::ScriptError>,
-}
-#[derive(Clone, Debug)]
-pub struct RejectedCustomSnapshot {
-    pub source: String,
-    pub error: String,
-    pub request: u64,
-}
-
 /// Provenance belongs to the completed frame, including while a newer actor
 /// epoch/state is waiting for pixels or a renderer has rejected its candidate.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -394,8 +353,6 @@ pub struct GameSnapshot {
     pub fault: Option<String>,
     pub preparation_error: Option<String>,
     pub render_error: Option<String>,
-    pub custom: Vec<CustomSnapshot>,
-    pub rejected: BTreeMap<String, RejectedCustomSnapshot>,
     pub results: Vec<WorkerReply>,
     pub accepted_document: Arc<GraphDocument>,
     pub input_ack: u64,
@@ -437,7 +394,7 @@ fn worker_registry() -> &'static Mutex<Vec<RegisteredWorker>> {
 
 /// Call after run_native has returned, outside the UI event loop. UI handles
 /// still retire without joining, but process exit must let the actual owners
-/// drop their hosts and kill persistent Custom child processes first.
+/// drop their hosts before process exit.
 pub fn finish_after_ui() -> Result<(), String> {
     let workers = {
         let mut registry = worker_registry()
@@ -446,8 +403,8 @@ pub fn finish_after_ui() -> Result<(), String> {
         std::mem::take(&mut *registry)
     };
     let owners = finish_registered(workers);
-    let background = module_engine_script::finish_background_jobs();
-    let artifacts = module_engine_script::finish_artifact_cleanup(Duration::from_secs(10));
+    let background = module_engine_jobs::finish_background_jobs();
+    let artifacts = module_engine_jobs::finish_artifact_cleanup(Duration::from_secs(10));
     owners.and(background).and(artifacts)
 }
 fn finish_registered(workers: Vec<RegisteredWorker>) -> Result<(), String> {
@@ -687,11 +644,6 @@ impl Drop for GameWorker {
     }
 }
 
-struct RejectedCustom {
-    candidate: CompiledScript,
-    error: String,
-    request: u64,
-}
 struct DocumentRequest {
     document: Arc<GraphDocument>,
     authoring: bool,
@@ -734,8 +686,6 @@ struct Actor {
     preparation_error: Option<String>,
     render_error: Option<String>,
     viewport_error: Option<String>,
-    custom_errors: BTreeMap<String, String>,
-    rejected: BTreeMap<String, RejectedCustom>,
     replies: VecDeque<WorkerReply>,
     completed: BTreeMap<(u64, String), Result<(), String>>,
     highest_completed: BTreeMap<String, u64>,
@@ -792,8 +742,6 @@ impl Actor {
             preparation_error: None,
             render_error: None,
             viewport_error: None,
-            custom_errors: BTreeMap::new(),
-            rejected: BTreeMap::new(),
             replies: VecDeque::new(),
             completed: BTreeMap::new(),
             highest_completed: BTreeMap::new(),
@@ -1016,11 +964,6 @@ impl Actor {
                     self.reply(*request, WorkerReplyKind::Document, refusal);
                     return;
                 }
-                WorkerCommand::ApplyCustom { id, request, .. }
-                | WorkerCommand::ApplyRejected { id, request, .. } => {
-                    self.reply(*request, WorkerReplyKind::Custom(id.clone()), refusal);
-                    return;
-                }
                 _ => {}
             }
         }
@@ -1138,42 +1081,6 @@ impl Actor {
                     request,
                 });
             }
-            WorkerCommand::ApplyCustom {
-                id,
-                candidate,
-                mode,
-                request,
-                epoch,
-            } => {
-                self.apply_custom(id, *candidate, mode, request, epoch);
-            }
-            WorkerCommand::ApplyRejected {
-                id,
-                source,
-                mode,
-                request,
-                epoch,
-            } => {
-                if self.seen(request, &format!("custom:{id}")) {
-                    return;
-                }
-                let candidate = self
-                    .rejected
-                    .get(&id)
-                    .filter(|rejected| rejected.candidate.source() == source)
-                    .map(|rejected| rejected.candidate.clone());
-                match candidate {
-                    Some(candidate) => self.apply_custom(id, candidate, mode, request, epoch),
-                    None => self.reply(
-                        request,
-                        WorkerReplyKind::Custom(id),
-                        Err(
-                            "Rejected Custom candidate is absent or belongs to an older source"
-                                .into(),
-                        ),
-                    ),
-                }
-            }
             WorkerCommand::InvalidateContent => {
                 self.host.invalidate_content();
                 self.reset_presentation_grid();
@@ -1246,55 +1153,6 @@ impl Actor {
         Ok(())
     }
 
-    fn apply_custom(
-        &mut self,
-        id: String,
-        candidate: CompiledScript,
-        mode: CustomApplyMode,
-        request: u64,
-        epoch: u64,
-    ) {
-        if self.seen(request, &format!("custom:{id}")) {
-            return;
-        }
-        if epoch != self.epoch {
-            self.reply(
-                request,
-                WorkerReplyKind::Custom(id),
-                Err("Custom candidate belongs to a previous Game epoch".into()),
-            );
-            return;
-        }
-        let result = match mode {
-            CustomApplyMode::Compatible => self.host.apply_candidate(&id, candidate.clone(), false),
-            CustomApplyMode::Reset => self.host.apply_candidate(&id, candidate.clone(), true),
-            CustomApplyMode::Migrate(state) => {
-                self.host.apply_candidate_migrated(&id, &candidate, state)
-            }
-        };
-        match &result {
-            Ok(()) => {
-                self.rejected.remove(&id);
-                self.custom_errors.remove(&id);
-                self.fault = None;
-                self.clock = Instant::now();
-                self.reset_presentation_grid();
-            }
-            Err(error) => {
-                self.custom_errors.insert(id.clone(), error.clone());
-                self.rejected.insert(
-                    id.clone(),
-                    RejectedCustom {
-                        candidate,
-                        error: error.clone(),
-                        request,
-                    },
-                );
-            }
-        }
-        self.reply(request, WorkerReplyKind::Custom(id), result);
-    }
-
     fn seen(&self, request: u64, kind: &str) -> bool {
         self.highest_completed
             .get(kind)
@@ -1304,13 +1162,11 @@ impl Actor {
         let key = match &kind {
             WorkerReplyKind::Restart => "restart".into(),
             WorkerReplyKind::Document => "document".into(),
-            WorkerReplyKind::Custom(id) => format!("custom:{id}"),
         };
         self.completed.insert((request, key), result.clone());
         let key = match &kind {
             WorkerReplyKind::Restart => "restart".into(),
             WorkerReplyKind::Document => "document".into(),
-            WorkerReplyKind::Custom(id) => format!("custom:{id}"),
         };
         self.highest_completed
             .entry(key)
@@ -1700,55 +1556,6 @@ impl Actor {
             Err(error) => self.script_ui_error = Some(error),
         }
         let wait_state = (self.deadline_wait.strategy(), self.deadline_wait.error());
-        let custom = self
-            .host
-            .script_sources
-            .iter()
-            .map(|(instance, source_id)| {
-                let active = self
-                    .host
-                    .slots
-                    .get(instance)
-                    .ok_or_else(|| "Game Custom slot missing".to_owned())
-                    .and_then(|slot| {
-                        slot.lock()
-                            .map_err(|_| "Game Custom slot poisoned".to_owned())
-                    });
-                match active {
-                    Ok(active) => {
-                        let state = active.state().map_err(|error| error.to_string());
-                        CustomSnapshot {
-                            identity: self
-                                .host
-                                .slots
-                                .get(instance)
-                                .map_or(0, |slot| Arc::as_ptr(slot) as usize as u64),
-                            instance: instance.clone(),
-                            source_id: source_id.clone(),
-                            source: active.source().into(),
-                            state: state.clone().unwrap_or(Value::Null),
-                            worker_failure: active.last_failure().ok().flatten(),
-                            error: state
-                                .err()
-                                .or_else(|| self.custom_errors.get(source_id).cloned()),
-                        }
-                    }
-                    Err(error) => CustomSnapshot {
-                        identity: self
-                            .host
-                            .slots
-                            .get(instance)
-                            .map_or(0, |slot| Arc::as_ptr(slot) as usize as u64),
-                        instance: instance.clone(),
-                        source_id: source_id.clone(),
-                        source: String::new(),
-                        state: Value::Null,
-                        error: Some(error),
-                        worker_failure: None,
-                    },
-                }
-            })
-            .collect();
         self.sequence += 1;
         let (service_diagnostics, service_history) = self.host.services.frame_diagnostics();
         let snapshot = Arc::new(GameSnapshot {
@@ -1787,21 +1594,6 @@ impl Actor {
                 .viewport_error
                 .clone()
                 .or_else(|| self.render_error.clone()),
-            custom,
-            rejected: self
-                .rejected
-                .iter()
-                .map(|(id, rejected)| {
-                    (
-                        id.clone(),
-                        RejectedCustomSnapshot {
-                            source: rejected.candidate.source().into(),
-                            error: rejected.error.clone(),
-                            request: rejected.request,
-                        },
-                    )
-                })
-                .collect(),
             results: self.replies.iter().cloned().collect(),
             accepted_document: self.host.shared_document(),
             input_ack: self.input_ack,

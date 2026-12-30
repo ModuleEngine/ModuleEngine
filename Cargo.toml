@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/native-ui", "crates/game-ui", "crates/engine-core", "crates/custom-rust", "crates/editor", "crates/editor-composition", "crates/render-vulkan", "crates/runtime-script", "crates/project-tools", "crates/engine-content", "crates/animation-gltf", "crates/animation-composition", "crates/animation-bone-sway", "crates/gameplay-arpg", "crates/example-two-arenas", "crates/project-puzzle", "crates/game-host", "crates/host-services", "crates/physics-rapier", "crates/physics-aabb", "crates/player", "crates/game-kit", "crates/project-g1"]
+members = ["crates/native-ui", "crates/game-ui", "crates/engine-core", "crates/editor", "crates/editor-composition", "crates/render-vulkan", "crates/jobs", "crates/project-tools", "crates/engine-content", "crates/animation-gltf", "crates/animation-composition", "crates/animation-bone-sway", "crates/gameplay-arpg", "crates/example-two-arenas", "crates/project-puzzle", "crates/game-host", "crates/host-services", "crates/physics-rapier", "crates/physics-aabb", "crates/player", "crates/game-kit", "crates/project-g1"]
 exclude = ["crates/vendor/egui-ash-renderer", "crates/vendor/rfd"]
 resolver = "3"
 
@@ -64,6 +64,7 @@ module-engine-animation-gltf = [
 module-engine-arpg = [
     "src/components.rs",
     "src/events.rs",
+    "src/feedback.rs",
     "src/lib.rs",
     "src/manifest.rs",
     "src/presentation.rs",
@@ -120,11 +121,6 @@ module-engine-core = [
     "src/tick_data_tests.rs",
     "src/world.rs",
     "tests/legacy_system.rs",
-]
-
-module-engine-custom = [
-    "src/command.rs",
-    "src/lib.rs",
 ]
 
 module-engine-editor = [
@@ -290,6 +286,13 @@ module-engine-physics-rapier = [
     "src/verification.rs",
 ]
 
+module-engine-jobs = [
+    "src/cargo_build.rs",
+    "src/cleanup.rs",
+    "src/jobs.rs",
+    "src/lib.rs",
+]
+
 module-engine-player = [
     "build.rs",
     "examples/gpu_presentation_check.rs",
@@ -332,24 +335,6 @@ module-engine-project-puzzle = [
     "src/tests.rs",
     "src/ui.rs",
     "src/verification.rs",
-]
-
-module-engine-script = [
-    "src/cache_context.rs",
-    "src/cargo_build.rs",
-    "src/cleanup.rs",
-    "src/dep_info.rs",
-    "src/freshness.rs",
-    "src/freshness/audited_dependencies.rs",
-    "src/jobs.rs",
-    "src/lib.rs",
-    "src/native_tools.rs",
-    "src/persistent.rs",
-    "src/program_store.rs",
-    "src/reproducible.rs",
-    "src/runtime.rs",
-    "src/sdk_cache.rs",
-    "src/worker_stdio.rs",
 ]
 
 module-engine-two-arenas = [

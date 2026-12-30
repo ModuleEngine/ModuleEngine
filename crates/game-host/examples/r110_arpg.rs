@@ -48,7 +48,6 @@ fn build(reject: Option<Arc<AtomicBool>>) -> Result<GameHost, String> {
     let mut document = demo_document(WorldKind::Ecs);
     document.root.nodes.truncate(4);
     document.root.edges.truncate(3);
-    document.custom_sources.clear();
     let mut project = module_engine_two_arenas::demo_project();
     let arena = project.scenes.get_mut("arena").unwrap();
     // Keep the authored spawn positions and the full eight-node schedule.
@@ -117,12 +116,10 @@ fn build(reject: Option<Arc<AtomicBool>>) -> Result<GameHost, String> {
         HostOptions {
             asset_root: root,
             backend_root: None,
-            compile_root: None,
             render: RenderMode::Headless {
                 world_node: "world".into(),
             },
             services: HostServiceRegistry::default(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

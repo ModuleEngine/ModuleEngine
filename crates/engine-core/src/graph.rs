@@ -1,4 +1,4 @@
-use crate::builtin_contracts::{SCENE_EXTRACT_ID, SCRIPT_SCALAR_ID};
+use crate::builtin_contracts::SCENE_EXTRACT_ID;
 use crate::{ModuleRegistry, ModuleRole, PortDescriptor, WorldKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,15 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Current serialized graph schema; newer versions are rejected explicitly.
 pub const SCHEMA_VERSION: u32 = 4;
 
-/// Human-editable project graph and source text owned by Custom nodes.
+/// Human-editable native project graph and shader sources.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "GraphDocumentWire")]
 pub struct GraphDocument {
     pub schema_version: u32,
     pub name: String,
     pub root: Graph,
-    #[serde(default)]
-    pub custom_sources: BTreeMap<String, String>,
     #[serde(default)]
     pub shader_sources: BTreeMap<String, String>,
     #[serde(default)]
@@ -40,6 +38,65 @@ pub struct GraphDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<crate::GameProject>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GraphDocumentWire {
+    pub schema_version: u32,
+    pub name: String,
+    pub root: Graph,
+    #[serde(default)]
+    pub shader_sources: BTreeMap<String, String>,
+    #[serde(default)]
+    pub asset_manifest: Value,
+    #[serde(default)]
+    pub module_versions: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_lock: Option<crate::EngineLock>,
+    /// Retained selected profile payload; locators and package paths stay outside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_profile: Option<Value>,
+    /// Unknown legacy authored records retained by explicit migration adapters.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub legacy_archive: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub engine: crate::EngineConfiguration,
+    #[serde(default)]
+    pub project: crate::ProjectConfiguration,
+    #[serde(default)]
+    pub properties: crate::PropertyStore,
+    /// Blueprints and historical decoder fixtures may omit this. Editor projects require a game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<crate::GameProject>,
+    /// Empty legacy maps are harmless; nonempty input is never silently erased.
+    #[serde(default)]
+    custom_sources: BTreeMap<String, String>,
+}
+
+impl TryFrom<GraphDocumentWire> for GraphDocument {
+    type Error = String;
+    fn try_from(wire: GraphDocumentWire) -> Result<Self, String> {
+        if !wire.custom_sources.is_empty() {
+            return Err("Unsupported legacy Custom Rust sources; use a native Cargo game project. Original data was not changed".into());
+        }
+        let document = Self {
+            schema_version: wire.schema_version,
+            name: wire.name,
+            root: wire.root,
+            shader_sources: wire.shader_sources,
+            asset_manifest: wire.asset_manifest,
+            module_versions: wire.module_versions,
+            engine_lock: wire.engine_lock,
+            engine_profile: wire.engine_profile,
+            legacy_archive: wire.legacy_archive,
+            engine: wire.engine,
+            project: wire.project,
+            properties: wire.properties,
+            game: wire.game,
+        };
+        validate_native_only_document(&document)?;
+        Ok(document)
+    }
+}
 
 /// A graph scope. Node identifiers are unique within this scope.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -54,6 +111,7 @@ pub struct Graph {
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub id: String,
+    #[serde(deserialize_with = "deserialize_native_module")]
     pub module: String,
     pub label: String,
     pub position: [f32; 2],
@@ -75,7 +133,7 @@ pub struct Edge {
 
 impl Graph {
     /// Compare executable connections and parameters, excluding only editor
-    /// positions, labels and installed script nodes' visual-code layout metadata.
+    /// positions and labels.
     /// Node/edge order is retained, as are unknown parameters and nested scopes.
     pub fn execution_eq(&self, other: &Self) -> bool {
         self.execution_eq_with_registry(other, ModuleRegistry::builtin_ref())
@@ -96,29 +154,13 @@ impl Node {
     pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
         self.id == other.id
             && self.module == other.module
-            && params_execution_eq(self, other, registry)
+            && self.params == other.params
             && match (&self.subgraph, &other.subgraph) {
                 (Some(left), Some(right)) => left.execution_eq_with_registry(right, registry),
                 (None, None) => true,
                 _ => false,
             }
     }
-}
-
-fn params_execution_eq(left: &Node, right: &Node, registry: &ModuleRegistry) -> bool {
-    if registry.script_mode(&left.module).is_none() {
-        return left.params == right.params;
-    }
-    let (Some(left), Some(right)) = (left.params.as_object(), right.params.as_object()) else {
-        return left.params == right.params;
-    };
-    let is_layout = |key: &str| matches!(key, "code_layout" | "code_layout_keys");
-    left.keys().filter(|key| !is_layout(key)).count()
-        == right.keys().filter(|key| !is_layout(key)).count()
-        && left
-            .iter()
-            .filter(|(key, _)| !is_layout(key))
-            .all(|(key, value)| right.get(key) == Some(value))
 }
 
 impl GraphDocument {
@@ -135,7 +177,6 @@ impl GraphDocument {
             schema_version,
             name,
             root,
-            custom_sources,
             shader_sources,
             asset_manifest,
             module_versions,
@@ -150,7 +191,6 @@ impl GraphDocument {
         *schema_version == other.schema_version
             && name == &other.name
             && root.execution_eq_with_registry(&other.root, registry)
-            && custom_sources == &other.custom_sources
             && shader_sources == &other.shader_sources
             && asset_manifest == &other.asset_manifest
             && module_versions == &other.module_versions
@@ -183,6 +223,10 @@ pub enum Severity {
 /// nested interfaces. Validation does not claim every typed graph is executable.
 pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Vec<Diagnostic> {
     let mut result = Vec::new();
+    if let Err(error) = validate_native_only_document(document) {
+        emit(&mut result, Severity::Error, None, error);
+        return result;
+    }
     if let Some(game) = &document.game
         && let Err(error) = game.validate_scene_data()
     {
@@ -219,7 +263,7 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
         }
     }
     validate_scope(&document.root, registry, "", None, &mut result);
-    result.extend(root_script_binding_errors(document, registry));
+
     // Report disconnected nodes rather than executing unrelated fragments.
     let outputs: Vec<_> = document
         .root
@@ -254,46 +298,119 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
     result
 }
 
-/// Check the authored source inputs shared by the graph editor and Runtime.
-pub fn root_script_binding_errors(
-    document: &GraphDocument,
-    registry: &ModuleRegistry,
-) -> Vec<Diagnostic> {
-    let mut errors = Vec::new();
-    let mut source_modes = BTreeMap::new();
-    for node in &document.root.nodes {
-        let Some(mode) = registry.script_mode(&node.module) else {
-            continue;
-        };
-        let source = node.params.get("source_id").and_then(Value::as_str);
-        if let Some(source) = source
-            && let Some(previous) = source_modes.insert(source, mode)
-            && previous != mode
-        {
-            emit(
-                &mut errors,
-                Severity::Error,
-                Some(node.id.clone()),
-                format!(
-                    "Input '{}.source_id': Rust source '{source}' cannot share speed and update modes; use separate source IDs",
-                    node.id
-                ),
-            );
-        }
-        if source.is_none_or(|source| !document.custom_sources.contains_key(source)) {
-            let source = source.map_or_else(
-                || "a source ID is required".into(),
-                |id| format!("Rust source '{id}' is missing"),
-            );
-            emit(
-                &mut errors,
-                Severity::Error,
-                Some(node.id.clone()),
-                format!("Input '{}.source_id': {source}", node.id),
-            );
+/// Refuse the retired source-backed runtime before host construction or publication.
+/// Only exact legacy executable module IDs are inspected. Shader text, unknown
+/// parameter payloads and unrelated namespaces retain their existing meaning.
+pub fn validate_native_only_document(document: &GraphDocument) -> Result<(), String> {
+    validate_native_only_graph(&document.root)?;
+    if let Some(game) = &document.game {
+        validate_native_only_execution(&game.execution)?;
+    }
+    if let Some(profile) = &document.engine_profile {
+        validate_native_profile_value(profile)?;
+    }
+    Ok(())
+}
+
+/// Reject only retired executable fields in a raw project DTO, before external
+/// scene files or other referenced data are opened. This is not schema validation.
+pub fn validate_native_only_document_value(document: &Value) -> Result<(), String> {
+    reject_legacy_sources(document, "document")?;
+    if let Some(root) = document.get("root") {
+        validate_native_graph_value(root)?;
+    }
+    if let Some(execution) = document.get("game").and_then(|game| game.get("execution")) {
+        validate_native_execution_value(execution)?;
+    }
+    if let Some(profile) = document.get("engine_profile") {
+        validate_native_profile_value(profile)?;
+    }
+    Ok(())
+}
+
+fn reject_legacy_sources(value: &Value, location: &str) -> Result<(), String> {
+    if let Some(sources) = value.get("custom_sources")
+        && !sources.as_object().is_some_and(serde_json::Map::is_empty)
+    {
+        return Err(format!(
+            "Unsupported legacy Custom Rust sources in {location}; use a native Cargo game project. Original data was not changed"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_native_graph_value(value: &Value) -> Result<(), String> {
+    if let Some(nodes) = value.get("nodes").and_then(Value::as_array) {
+        for node in nodes {
+            if let Some(module) = node.get("module").and_then(Value::as_str) {
+                validate_native_module(module)?;
+            }
+            if let Some(inner) = node.get("subgraph") {
+                validate_native_graph_value(inner)?;
+            }
         }
     }
-    errors
+    Ok(())
+}
+
+fn validate_native_execution_value(value: &Value) -> Result<(), String> {
+    if let Some(stages) = value.get("stages").and_then(Value::as_array) {
+        for stage in stages {
+            validate_native_graph_value(stage)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_native_profile_value(profile: &Value) -> Result<(), String> {
+    // Inspect known blueprint locations, never arbitrary params or archives.
+    if let Some(blueprint) = profile.get("blueprint") {
+        reject_legacy_sources(blueprint, "Engine profile")?;
+        if let Some(root) = blueprint.get("root") {
+            validate_native_graph_value(root)?;
+        }
+        if let Some(execution) = blueprint.get("default_execution") {
+            validate_native_execution_value(execution)?;
+        }
+    }
+    Ok(())
+}
+
+/// Validate a native graph before constructing or publishing an Engine blueprint.
+pub fn validate_native_only_graph(graph: &Graph) -> Result<(), String> {
+    for node in &graph.nodes {
+        validate_native_module(&node.module)?;
+        if let Some(inner) = &node.subgraph {
+            validate_native_only_graph(inner)?;
+        }
+    }
+    Ok(())
+}
+
+/// Validate an authored native schedule without instantiating any systems.
+pub fn validate_native_only_execution(execution: &crate::ExecutionGraph) -> Result<(), String> {
+    for node in execution.stages.iter().flat_map(|stage| &stage.nodes) {
+        validate_native_module(&node.module)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_native_module(module: &str) -> Result<(), String> {
+    if matches!(module, "custom.rust" | "custom.rust.update") {
+        Err(format!(
+            "Unsupported legacy Custom Rust module '{module}'; use a native Cargo game project. Original data was not changed"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn deserialize_native_module<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let module = String::deserialize(deserializer)?;
+    validate_native_module(&module).map_err(serde::de::Error::custom)?;
+    Ok(module)
 }
 
 fn emit(out: &mut Vec<Diagnostic>, severity: Severity, node: Option<String>, message: String) {
@@ -669,7 +786,7 @@ pub fn software3d_graph() -> Graph {
     }
 }
 
-/// Deterministic example with a real nested renderer and connected Custom speed.
+/// Deterministic native fixture with a nested renderer and scalar speed.
 pub fn demo_document(kind: WorldKind) -> GraphDocument {
     let mut renderer = make_node(
         "renderer",
@@ -686,27 +803,55 @@ pub fn demo_document(kind: WorldKind) -> GraphDocument {
     };
     let mut document = GraphDocument {
         schema_version: SCHEMA_VERSION,
-        name: format!("{} world / same 3D renderer", if kind == WorldKind::Ecs { "ECS" } else { "Objects" }),
+        name: format!(
+            "{} world / same 3D renderer",
+            if kind == WorldKind::Ecs {
+                "ECS"
+            } else {
+                "Objects"
+            }
+        ),
         root: Graph {
             nodes: vec![
                 make_node("world", module, "World", [70.0, 120.0], json!({})),
-                make_node("extract", SCENE_EXTRACT_ID, "Extract scene", [325.0, 120.0], json!({})),
+                make_node(
+                    "extract",
+                    SCENE_EXTRACT_ID,
+                    "Extract scene",
+                    [325.0, 120.0],
+                    json!({}),
+                ),
                 renderer,
-                make_node("viewport", "viewport.output", "Viewport", [840.0, 120.0], json!({})),
+                make_node(
+                    "viewport",
+                    "viewport.output",
+                    "Viewport",
+                    [840.0, 120.0],
+                    json!({}),
+                ),
                 make_node("clock", "clock.time", "Time", [40.0, 375.0], json!({})),
-                make_node("base", "scalar.value", "Base speed", [40.0, 540.0], json!({"value":1.0})),
-                make_node("speed", SCRIPT_SCALAR_ID, "Custom speed", [315.0, 400.0], json!({"source_id":"speed"})),
+                make_node(
+                    "base",
+                    "scalar.value",
+                    "Base speed",
+                    [40.0, 540.0],
+                    json!({"value":1.0}),
+                ),
+                make_node(
+                    "speed",
+                    "scalar.value",
+                    "Speed",
+                    [315.0, 400.0],
+                    json!({"value":1.0}),
+                ),
             ],
             edges: vec![
                 make_edge("world", "world", "extract", "world"),
                 make_edge("extract", "scene", "renderer", "scene"),
                 make_edge("renderer", "frame", "viewport", "frame"),
-                make_edge("clock", "value", "speed", "time"),
-                make_edge("base", "value", "speed", "base"),
                 make_edge("speed", "value", "world", "speed"),
             ],
         },
-        custom_sources: BTreeMap::from([("speed".into(), "fn speed(time: f64, base: f64) -> f64 {\n    let wave = time.sin();\n    base + wave * 0.25\n}\n".into())]),
         shader_sources: BTreeMap::new(),
         asset_manifest: Value::Null,
         module_versions: BTreeMap::new(),
@@ -770,6 +915,87 @@ mod tests {
     use crate::Runtime;
 
     #[test]
+    fn native_decoder_refuses_legacy_sources_and_nested_nodes_without_mutation() {
+        let document = demo_document(WorldKind::Ecs);
+        let original = serde_json::to_value(&document).unwrap();
+        let mut value = original.clone();
+        value["custom_sources"] = json!({"orphan":"fn old() {}"});
+        let saved = value.clone();
+        assert!(
+            serde_json::from_value::<GraphDocument>(value.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("legacy Custom Rust")
+        );
+        assert_eq!(value, saved);
+        value = original.clone();
+        value["custom_sources"] = json!({});
+        let decoded: GraphDocument = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, document);
+        assert!(
+            serde_json::to_value(decoded)
+                .unwrap()
+                .get("custom_sources")
+                .is_none()
+        );
+        for module in ["custom.rust", "custom.rust.update"] {
+            let mut nested = document.clone();
+            nested.root.nodes[2].subgraph.as_mut().unwrap().nodes[0].module = module.into();
+            assert!(validate_native_only_document(&nested).is_err());
+            assert!(
+                serde_json::from_value::<GraphDocument>(serde_json::to_value(&nested).unwrap())
+                    .is_err()
+            );
+            let mut system = document.clone();
+            let mut game = crate::GameProject::empty();
+            game.execution.stages.push(crate::SystemStage {
+                name: "native".into(),
+                nodes: vec![crate::SystemNode {
+                    id: "legacy".into(),
+                    module: module.into(),
+                    params: json!({}),
+                    bindings: BTreeMap::new(),
+                    after: vec![],
+                }],
+            });
+            system.game = Some(game);
+            assert!(validate_native_only_document(&system).is_err());
+            assert!(
+                serde_json::from_value::<GraphDocument>(serde_json::to_value(system).unwrap())
+                    .is_err()
+            );
+        }
+        let mut profile = document.clone();
+        profile.engine_profile = Some(json!({"blueprint":{"custom_sources":{"old":"text"}}}));
+        assert!(validate_native_only_document(&profile).is_err());
+        profile.engine_profile = Some(
+            json!({"blueprint":{"root":{"nodes":[{"module":"custom.rust","subgraph":null}]}}}),
+        );
+        assert!(validate_native_only_document(&profile).is_err());
+        profile.engine_profile = Some(
+            json!({"blueprint":{"default_execution":{"stages":[{"nodes":[{"module":"custom.rust.update"}]}]}}}),
+        );
+        assert!(validate_native_only_document(&profile).is_err());
+        let mut adjacent = document.clone();
+        adjacent.root.nodes[0].params =
+            json!({"module":"custom.rust", "custom_sources":{"data":null}});
+        adjacent.shader_sources.insert(
+            "custom".into(),
+            "// custom.rust is plain HLSL comment".into(),
+        );
+        adjacent
+            .legacy_archive
+            .insert("unrelated".into(), json!({"module":"custom.rust"}));
+        adjacent.engine_profile =
+            Some(json!({"unrelated":{"custom_sources":{"keep":null},"module":"custom.rust"}}));
+        assert_eq!(
+            serde_json::from_value::<GraphDocument>(serde_json::to_value(&adjacent).unwrap())
+                .unwrap(),
+            adjacent
+        );
+    }
+
+    #[test]
     fn root_validation_requires_active_pins_and_preserves_unrelated_archives() {
         let mut document = demo_document(WorldKind::Ecs);
         let mut registry = ModuleRegistry::builtin();
@@ -826,27 +1052,13 @@ mod tests {
     }
 
     #[test]
-    fn execution_equality_ignores_nested_positions_labels_and_only_rust_layout_keys() {
-        let mut original = demo_document(WorldKind::Objects);
-        original.root.nodes.push(make_node(
-            "update",
-            crate::builtin_contracts::SCRIPT_UPDATE_ID,
-            "Update",
-            [1., 2.],
-            json!({"source_id":"update"}),
-        ));
+    fn execution_equality_ignores_only_positions_and_labels() {
+        let original = demo_document(WorldKind::Objects);
         let mut moved = original.clone();
         fn change_layout(graph: &mut Graph) {
             for node in &mut graph.nodes {
                 node.position[0] += 50.;
                 node.label.push_str(" edited label");
-                if ModuleRegistry::builtin_ref()
-                    .script_mode(&node.module)
-                    .is_some()
-                {
-                    node.params["code_layout"] = json!({"statement": [30., 40.]});
-                    node.params["code_layout_keys"] = json!(["statement"]);
-                }
                 if let Some(inner) = &mut node.subgraph {
                     change_layout(inner);
                 }
@@ -856,7 +1068,6 @@ mod tests {
         assert_ne!(original, moved);
         assert!(original.execution_eq(&moved));
         assert!(moved.execution_eq(&original));
-        // The same spelling on another module can be a real module parameter.
         moved.root.nodes[0].params["code_layout"] = json!({});
         assert!(!original.execution_eq(&moved));
     }
@@ -868,13 +1079,7 @@ mod tests {
             |g| g.nodes[0].id.push_str(" changed"),
             |g| g.nodes[0].module.push_str(" changed"),
             |g| g.nodes[0].params["speed"] = json!(2.),
-            |g| {
-                g.nodes
-                    .iter_mut()
-                    .find(|n| n.module == SCRIPT_SCALAR_ID)
-                    .unwrap()
-                    .params["source_id"] = json!("another source")
-            },
+            |g| g.nodes.iter_mut().find(|n| n.id == "speed").unwrap().params["value"] = json!(3.),
             |g| g.edges[0].to_port.push_str(" changed"),
             |g| {
                 g.edges.pop();
@@ -898,7 +1103,7 @@ mod tests {
         malformed
             .nodes
             .iter_mut()
-            .find(|n| n.module == SCRIPT_SCALAR_ID)
+            .find(|n| n.id == "speed")
             .unwrap()
             .params = Value::Null;
         assert!(!original.execution_eq(&malformed));
@@ -907,15 +1112,9 @@ mod tests {
     #[test]
     fn document_execution_equality_checks_all_non_graph_fields() {
         let original = demo_document(WorldKind::Objects);
-        let changes: [fn(&mut GraphDocument); 14] = [
+        let changes: [fn(&mut GraphDocument); 13] = [
             |d| d.schema_version += 1,
             |d| d.name.push_str(" changed"),
-            |d| {
-                d.custom_sources
-                    .get_mut("speed")
-                    .unwrap()
-                    .push_str("// changed")
-            },
             |d| {
                 d.shader_sources.insert("new".into(), "shader".into());
             },
@@ -999,7 +1198,13 @@ mod tests {
         let text = serde_json::to_string_pretty(&document).unwrap();
         let recovered: GraphDocument = serde_json::from_str(&text).unwrap();
         assert_eq!(document, recovered);
-        assert!(validate_graph(&document, &registry).is_empty());
+        let diagnostics = validate_graph(&document, &registry);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.severity == Severity::Warning)
+        );
+        assert_eq!(diagnostics.len(), 2);
         document.root.edges.retain(|e| e.to_node != "extract");
         assert!(
             validate_graph(&document, &registry)

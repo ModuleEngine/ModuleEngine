@@ -174,7 +174,6 @@ fn write_with_motion(
     doc.root
         .edges
         .retain(|e| matches!(e.from_node.as_str(), "world" | "extract" | "renderer"));
-    doc.custom_sources.clear();
     doc.engine.enabled_modules.insert("world.ecs".into());
     let mut game = GameProject::empty();
     let mut object = AuthoredObject::new(WorldObject {
@@ -226,7 +225,6 @@ fn write_with_motion(
         EngineBlueprint {
             root: doc.root.clone(),
             engine: doc.engine.clone(),
-            custom_sources: doc.custom_sources.clone(),
             shader_sources: doc.shader_sources.clone(),
             default_execution: doc.game.as_ref().ok_or("Missing game")?.execution.clone(),
             available_modules: installed
@@ -317,24 +315,23 @@ mod tests {
         let stock = module_engine_player::composition_at(&fixture.0).unwrap();
         assert!(game.systems.descriptor(counter::MODULE).is_some());
         assert!(game.module_version(counter::MODULE).is_some());
-        for id in ["example.spin", "custom.rust.update"] {
-            assert!(
-                stock.systems.descriptor(id).is_some(),
-                "stock catalog lost {id}"
-            );
-            assert!(game.systems.descriptor(id).is_none(), "unexpected {id}");
-            assert!(game.module_version(id).is_none(), "unexpected pin for {id}");
+        assert!(stock.systems.descriptor("example.spin").is_some());
+        assert!(game.systems.descriptor("example.spin").is_none());
+        assert!(game.module_version("example.spin").is_none());
+        for catalog in [&stock, &game] {
+            for id in ["custom.rust", "custom.rust.update"] {
+                assert!(catalog.systems.descriptor(id).is_none());
+                assert!(catalog.module_version(id).is_none());
+            }
         }
-        assert!(stock.modules.script_mode("custom.rust").is_some());
-        assert!(
-            game.modules
-                .descriptors()
-                .iter()
-                .all(|item| item.script_mode().is_none())
-        );
         assert!(game.systems.components().schema("example.spin").is_none());
         let sealed = package::validate_package_with_composition(&fixture.0, &game).unwrap();
-        assert!(sealed.custom_sources.is_empty());
+        assert!(
+            serde_json::to_value(&sealed)
+                .unwrap()
+                .get("custom_sources")
+                .is_none()
+        );
         assert_eq!(
             module_engine_player::compiled_features(),
             std::collections::BTreeSet::from(["ui".to_owned()])

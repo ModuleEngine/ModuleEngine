@@ -183,7 +183,7 @@ mod tests {
                 initial_camera: |_| Camera::default(),
                 follow_target: |_| None,
                 decorate_snapshot: |_, _| {},
-                script_input: |_| serde_json::Value::Null,
+
                 validate_event: |_| Ok(()),
                 validate_state: |_| Ok(()),
                 service_requests: |_| Ok(vec![]),

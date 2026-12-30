@@ -54,7 +54,7 @@ pub fn run_with_mode(root: &Path, state_root: &Path, async_saves: bool) -> Resul
                     .flat_map(|stage| &stage.nodes)
                     .any(|node| node.module == "g1.rules")
             });
-            if !g1 || !document.custom_sources.is_empty() {
+            if !g1 {
                 return Err(
                     "Persistence diagnostic supports only the packaged stock G1 fixture".into(),
                 );

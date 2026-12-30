@@ -125,7 +125,6 @@ fn fixture_with_validation(modules: &[&str], validators: bool) -> (SystemExecuto
             initial_camera: |_| Camera::default(),
             follow_target: |_| None,
             decorate_snapshot: |_, _| {},
-            script_input: |_| Value::Null,
             validate_event: |_| Ok(()),
             validate_state: |game| {
                 serde_json::from_value::<Vec<u64>>(
@@ -473,7 +472,6 @@ mod module_boundary_bench {
                     initial_camera: |_| Camera::default(),
                     follow_target: |_| None,
                     decorate_snapshot: |_, _| {},
-                    script_input: |_| Value::Null,
                     validate_event: |_| Ok(()),
                     validate_state: |_| Ok(()),
                     service_requests: |_| Ok(vec![]),

@@ -12,6 +12,9 @@ pub const PORTALS: GameplaySystemRole =
     GameplaySystemRole::new("scene-transitions", "game.portals");
 pub const AUDIO: GameplaySystemRole = GameplaySystemRole::new("audio-events", "game.audio");
 
+pub const FEEDBACK: GameplaySystemRole =
+    GameplaySystemRole::new("interaction-feedback", "game.interaction-feedback");
+
 pub const PLAYER_COMPONENT: &str = "player";
 
 pub const MANIFEST: GameplayManifest = GameplayManifest {
@@ -19,6 +22,6 @@ pub const MANIFEST: GameplayManifest = GameplayManifest {
     version: env!("CARGO_PKG_VERSION"),
     contribution: "arpg.presentation",
     systems: &[
-        INPUT, AI, MOVEMENT, COLLISION, COMBAT, HEALTH, PORTALS, AUDIO,
+        INPUT, AI, MOVEMENT, COLLISION, COMBAT, HEALTH, PORTALS, AUDIO, FEEDBACK,
     ],
 };

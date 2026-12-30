@@ -29,7 +29,6 @@ bench = ["vulkan", "module-engine-vulkan/bench"]
 mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe", "module-engine-content/gltf-playback"]
 history-probe = ["module-engine-host/history-probe"]
 verification = ["desktop", "module-engine-editor-composition/verification"]
-rust-prototype-observation = ["verification", "module-engine-script/rust-prototype-observation"]
 
 [dependencies]
 module-engine-native-ui = { path = "../native-ui" }
@@ -39,9 +38,8 @@ module-engine-player = { path = "../player", features = ["ui"] }
 module-engine-host = { path = "../game-host" }
 module-engine-host-services = { path = "../host-services" }
 module-engine-core = { path = "../engine-core" }
-module-engine-custom = { path = "../custom-rust" }
 module-engine-vulkan = { path = "../render-vulkan" }
-module-engine-script = { path = "../runtime-script" }
+module-engine-jobs = { path = "../jobs", features = ["cargo-build"] }
 module-engine-project = { path = "../project-tools" }
 module-engine-content = { path = "../engine-content" }
 eframe.workspace = true
@@ -62,3 +60,6 @@ module-engine-editor-composition = { path = "../editor-composition" }
 
 [build-dependencies]
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,4 +1,21 @@
 {
+  "native-integration-check": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "steps": [
+      ["cargo", "clippy", "--offline", "--locked", "--workspace", "--all-targets", "--features", "module-engine-editor/verification", "--", "-D", "warnings"],
+      ["cargo", "check", "--offline", "--locked", "--manifest-path", "examples/native-game/Cargo.toml", "--all-targets"]
+    ]
+  },
+  "native-game-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "--lib", "--no-fail-fast", "-p", "module-engine-jobs", "-p", "module-engine-core", "-p", "module-engine-arpg", "-p", "module-engine-two-arenas", "-p", "module-engine-host", "-p", "module-engine-project", "-p", "module-engine-player", "-p", "module-engine-project-puzzle", "-p", "module-engine-g1", "--features", "module-engine-jobs/cargo-build,module-engine-two-arenas/verification,module-engine-project-puzzle/verification,module-engine-player/arpg,module-engine-player/g1,module-engine-player/persistence,module-engine-player/rapier-physics", "--", "--test-threads=1"]
+    ]
+  },
   "overview-composition-contracts": {
     "group": "gpu",
     "render": "offscreen",
@@ -1204,54 +1221,12 @@
       ]
     ]
   },
-  "rust-p1-series": {
-    "group": "gpu",
-    "timeout_seconds": 7200,
-    "steps": [["python", "-B", "scripts/rust_prototypes/p1_series.py", "{artifacts}/p1-series"]]
-  },
-  "rust-p1-preflight": {
-    "group": "gpu",
-    "timeout_seconds": 5400,
-    "steps": [["python", "-B", "scripts/rust_prototypes/p1_preflight.py", "{artifacts}/p1-preflight"]]
-  },
-  "rust-p1-build": {
-    "group": "gpu",
-    "timeout_seconds": 2400,
-    "steps": [["python", "-B", "scripts/rust_prototypes/p1_build.py", "{artifacts}/p1-build"]]
-  },
-  "rust-p1-prepare": {
-    "group": "gpu",
-    "timeout_seconds": 1200,
-    "steps": [["python", "-B", "scripts/rust_prototypes/p1_prepare.py", "{artifacts}/p1-prepare"]]
-  },
   "rust-p2-controls": {
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 1800,
     "artifacts": ["p2/summary.json", "p2/negative-controls.json"],
     "steps": [["python", "-B", "scripts/rust_prototypes/p2_series_all.py", "{artifacts}/p2", "--controls-only"]]
-  },
-  "rust-p0-series": {
-    "group": "gpu",
-    "timeout_seconds": 14400,
-    "render": "offscreen",
-    "snapshot_artifacts": ["outputs/rust-p0"],
-    "artifacts": ["p0/series.json", "p0/criteria.json", "p0/gates/preflight.json"],
-    "steps": [
-      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/rust_prototypes", "-p", "p0_test_*.py", "-v"],
-      ["python", "-B", "scripts/rust_prototypes/p0_series.py", "{artifacts}/p0"]
-    ]
-  },
-  "rust-p0-preflight": {
-    "group": "gpu",
-    "timeout_seconds": 7200,
-    "render": "offscreen",
-    "snapshot_artifacts": ["outputs/rust-p0"],
-    "artifacts": ["p0/preflight.json"],
-    "steps": [
-      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/rust_prototypes", "-p", "p0_test_*.py", "-v"],
-      ["python", "-B", "scripts/rust_prototypes/p0_preflight.py", "{artifacts}/p0"]
-    ]
   },
   "rust-p2-series": {
     "group": "gpu",
@@ -1271,229 +1246,13 @@
     "timeout_seconds": 900,
     "steps": [["python", "-B", "scripts/rust_prototypes/p2_run.py", "{artifacts}/p2", "pilot"]]
   },
-  "rust-prototype-routes": {
+  "native-game-routes": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "snapshot_artifacts": ["outputs/rust-routes"],
     "steps": [
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--features", "arpg,g1,persistence,rapier-physics", "--test", "rust_prototype_routes", "--", "--ignored", "--exact", "rust_prototype_routes", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--features", "arpg,g1,persistence,rapier-physics", "--test", "native_game_routes", "--", "--ignored", "--exact", "native_game_routes", "--nocapture", "--test-threads=1"],
       ["python", "-B", "scripts/rust_prototypes/routes.py"]
-    ]
-  },
-  "first-custom-sdk-hit": {
-    "group": "gpu",
-    "timeout_seconds": 7200,
-    "render": "offscreen",
-    "snapshot_artifacts": ["outputs/verification"],
-    "steps": [
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_cached_sdk_final_read_rejects_mutation_and_cancellation", "--", "--exact", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_missing_and_corrupt_root_and_sdk_products_repair_in_owned_scopes", "--", "--exact", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_program_coalesces_preserves_independent_state_and_outlives_eviction", "--", "--exact", "--nocapture", "--test-threads=1"],
-      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-reuse", "--output-root", "outputs/verification"],
-      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-control", "--output-root", "outputs/verification"]
-    ]
-  },
-  "first-custom-ui-and-boundary": {
-    "group": "gpu",
-    "render": "offscreen",
-    "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-script",
-        "persistent::tests::static_resource_preflight_accounts_for_the_real_request_envelope",
-        "--",
-        "--exact",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "first-custom-ui",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
-  },
-  "first-custom-resource": {
-    "group": "gpu",
-    "render": "offscreen",
-    "timeout_seconds": 5400,
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-host",
-        "game_host::compat_tests::scheduled_custom_resource_selection_reaches_the_real_worker",
-        "--",
-        "--exact",
-        "--nocapture",
-        "--test-threads=1"
-      ]
-    ]
-  },
-  "first-custom-control": {
-    "group": "gpu",
-    "render": "offscreen",
-    "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "first-custom-control",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
-  },
-  "first-custom-cargo-facts": {
-    "group": "gpu",
-    "render": "offscreen",
-    "timeout_seconds": 3600,
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-script",
-        "cargo_build::tests::dependency_variants_keep_all_products_independent_of_cargo_event_order",
-        "--",
-        "--exact",
-        "--nocapture",
-        "--test-threads=1"
-      ]
-    ]
-  },
-  "first-custom-reuse": {
-    "group": "gpu",
-    "render": "offscreen",
-    "timeout_seconds": 3600,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "first-custom-reuse",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
-  },
-  "first-custom-contracts": {
-    "group": "gpu",
-    "render": "offscreen",
-    "timeout_seconds": 10800,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-script",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-host",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "game_worker_verification::tests::",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "first-custom-ui",
-        "--output-root",
-        "outputs/verification"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "first-custom-reuse",
-        "--output-root",
-        "outputs/verification"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "first-custom-control",
-        "--output-root",
-        "outputs/verification"
-      ]
     ]
   },
   "first-history-regressions": {
@@ -2126,18 +1885,11 @@
   "mf24-gameplay-manifests": {
     "group": "gpu",
     "timeout_seconds": 7200,
-    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "custom.log", "physics.log"],
+    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "queries.log", "physics.log"],
     "steps": [
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-arpg", "-p", "module-engine-g1", "-p", "module-engine-project-puzzle", "-p", "module-engine-two-arenas", "--features", "module-engine-arpg/ui,module-engine-g1/ui,module-engine-project-puzzle/ui,module-engine-two-arenas/verification", "--lib", "--", "--test-threads=1"],
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}", "-Acceptance"]
     ]
-  },
-  "mf23-delivery-parity": {
-    "group": "gpu",
-    "timeout_seconds": 9000,
-    "render": "offscreen",
-    "artifacts": ["parity.json", "native-delivery.rs", "team-sdk.rlib", "team-sdk.json", "before/team/.module-engine-package.json", "after/team/.module-engine-package.json", "before/player/player.json", "after/player/player.json", "fixture/project.json"],
-    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", ".github/scripts/mf23-delivery-parity.ps1", "-Artifacts", "{artifacts}"]]
   },
   "r5-materials": {
     "group": "gpu",
@@ -2377,19 +2129,6 @@
     "artifacts": ["window/compare.json"],
     "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "c572aa13e017cacab3fe6b78c05bdd10d1d9394b", "--output", "{artifacts}/window"]]
   },
-  "script-runtime": {
-    "group": "gpu",
-    "timeout_seconds": 5400,
-    "render": "offscreen",
-    "snapshot_artifacts": ["outputs/verification"],
-    "steps": [["python", "-B", "scripts/verify.py", "--profile", "script-runtime"]]
-  },
-  "mf25-script-cpu": {
-    "group": "gpu",
-    "timeout_seconds": 5400,
-    "artifacts": ["cpu/comparison.json"],
-    "steps": [["python", "-B", "scripts/perf_cpu.py", "--profile", "perf-cpu-custom", "--compare", "430aa773d77e8a011e7b57a4028afed999b1fcbc", "--output", "{artifacts}/cpu"]]
-  },
   "perf-cpu": {
     "group": "gpu",
     "timeout_seconds": 4500,
@@ -2547,7 +2286,7 @@
   "mf-rapier-acceptance": {
     "group": "gpu",
     "timeout_seconds": 4500,
-    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "custom.log", "physics.log"],
+    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "queries.log", "physics.log"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}", "-Acceptance"]]
   },
   "mf-authored-pose-probe": {
@@ -2730,14 +2469,6 @@
     "render": "window",
     "artifacts": ["protocol.json", "comparison.json"],
     "steps": [["python", "-B", "scripts/queue/mf72_player_ab.py", "{artifacts}", "{tools}/../../../.."]]
-  },
-  "stock-controller-inputs-ab": {
-    "group": "gpu",
-    "timeout_seconds": 10800,
-    "interactive": true,
-    "render": "window",
-    "artifacts": ["provenance.json", "builds.json", "package-parity.json", "replay/parity.json", "comparison.json"],
-    "steps": [["python", "-B", "scripts/queue/stock_controller_inputs_ab.py", "{artifacts}", "{tools}/../../../..", "origin/main"]]
   },
   "bench-once": {
     "group": "gpu",
