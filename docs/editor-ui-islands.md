@@ -145,7 +145,7 @@ Each screen has a PNG in [ui-islands/screens/](ui-islands/screens/) and a sectio
 
 **New Project (`03-new-project.png`).** A 380-wide dialog over the dimmed window: Name, Template, First scene, Cancel and Create. The configuration and the first scene are two labelled drop-downs; raw ids are not shown.
 
-**Unsaved (`04-unsaved-dialog.png`).** Title names the pending action ("Save before exporting?"), one sentence, Cancel and a primary button that names the action ("Save and export"). The labels of the existing D01 dialog stay available where the action is not an export; "Active window: … (area N)" never appears.
+**Unsaved (`04-unsaved-dialog.png`).** Title names the pending action ("Save before exporting?"), one sentence, Cancel and a primary button that names the action ("Save and export"). Check uses "Save and check". Other transitions use "Save and continue". The secondary choices follow D01. The dialog hides navigation messages such as "Active window: … (area N)".
 
 **Render graph (`05-render-graph.png`).** The graph island fills the width; header with breadcrumb badges, zoom and "Frame all"; canvas edge to edge with dotted grid; nodes at body text size; the right island "Selected node" with a strip header and a Ports list.
 
@@ -414,7 +414,11 @@ File > New Project and the existing New commands first run the existing
 unsaved-work guard, then show Name, Template (source configuration) and First
 scene. Each real control is associated with its visible label through
 `labelled_by`; the AccessKit regression checks label relations, current values
-and initial Name focus. Installed contributions provide the friendly choices; Team still cannot
+and initial Name focus. The field starts with the selected scene’s project name,
+which may differ from its menu label. Until the first manual edit, changing
+First scene updates the suggestion and Create uses the template default. A
+typed name survives scene changes. Clearing the field disables Create.
+Installed contributions provide the choices. Team still cannot
 select a different source profile. Create opens the existing native new/empty
 folder picker. A thin named wrapper sets only the new document name before the
 same validated resource-copy/publication transaction; old callers retain their
@@ -424,7 +428,7 @@ template system, writer, project format or automatic profile selection is added.
 The heading is a distinct 38 pt strip with a left-aligned accessible label.
 Unsaved names the pending action and the project it affects. The explanation
 distinguishes checking the saved copy from exporting a particular package.
-The export action uses Save and export.
+Check uses Save and check and export uses Save and export.
 The existing Save and continue, Use saved version, Don't save and Cancel meanings,
 draft blockers and resolution paths remain available. Navigation-only status is
 omitted from the dialog without changing stored diagnostics. Full errors remain
@@ -536,7 +540,7 @@ From the audit of main `f60ad27` (screens in [ui-islands/before/](ui-islands/bef
 | 8 | On Play the Assets panel jumps down about 24 pt (extra line) | Silent | Step 7: reserve the line or show it in the status bar |
 | 9 | File > New Project mixes configuration and scene choice in one flat menu with a raw id as title | Silent | Step 6: New Project dialog |
 | 10 | Render graph node text about 8 px; canvas clipped, node "ao" cut | Contradicts "no essential 10-point microcopy" | Step 5 |
-| 11 | Unsaved dialog does not name the action; "Use saved version" unclear for a new project | D01 requires the three labels | Step 6: name the action; keep labels |
+| 11 | Unsaved dialog does not name the action; "Use saved version" unclear for a new project | D01 requires the three labels | Step 6 names the action and preserves the available choices |
 | 12 | Custom/HLSL: empty drop-down without placeholder, "Used by" wraps, dead-end empty state | Silent | Step 7 |
 | 13 | Windows menu gains a "Legacy" group after opening the Engine tab; Composition items use internal names | Silent | Step 7 |
 | 14 | Opening the dialog on the Engine/Module Blueprint tab inserts a line and shifts the layout | Silent | Step 7 |

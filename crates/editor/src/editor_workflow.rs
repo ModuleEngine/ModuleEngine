@@ -2351,15 +2351,14 @@ impl Editor {
         let Some(mut dialog) = self.workflow.new_project_dialog.take() else {
             return;
         };
-        let mut templates = vec![(workspace_files::ProjectTemplate::Empty, "Empty scene")];
+        let mut templates = vec![new_project_dialog::FirstScene::EMPTY];
         templates.extend(
             module_engine_editor_composition::authoring()
                 .templates()
-                .map(|template| {
-                    (
-                        workspace_files::ProjectTemplate(template.id),
-                        template.menu_label,
-                    )
+                .map(|template| new_project_dialog::FirstScene {
+                    id: workspace_files::ProjectTemplate(template.id),
+                    label: template.menu_label,
+                    project_name: template.label,
                 }),
         );
         match dialog.show(ctx, self.can_author_engine(), &templates) {
@@ -2373,7 +2372,7 @@ impl Editor {
                 engine,
             }) => {
                 self.workflow.new_engine_choice = engine;
-                self.workflow.new_project_name = Some(name);
+                self.workflow.new_project_name = name;
                 self.start_dialog(DialogPurpose::New(template), ctx);
             }
             None => self.workflow.new_project_dialog = Some(dialog),

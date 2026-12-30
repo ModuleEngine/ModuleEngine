@@ -416,11 +416,11 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 - Name the pending action and current project, and list unresolved JSON/schedule/module-tool drafts.
 
-- Save and continue is unavailable until tool drafts are applied/discarded. Hidden/inactive tool drafts support explicit Discard.
+- The primary save action is unavailable until tool drafts are applied or discarded. Hidden/inactive tool drafts support explicit Discard.
 
 - Use saved version is for Check/export, Don’t save for eligible transitions; neither appears as an asset-transaction escape hatch.
 
-**Actions / controls:** `Save and continue`, `Use saved version / Don’t save when permitted`, `Cancel`, `Discard module draft`
+**Actions / controls:** `Save and check` for Check, `Save and export` for export, `Save and continue` otherwise, `Use saved version / Don’t save when permitted`, `Cancel`, `Discard module draft`
 
 ### States
 

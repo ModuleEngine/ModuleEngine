@@ -416,11 +416,11 @@
 
 - Назвать ожидающее действие/проект и неразрешённые JSON/расписание/инструментальные черновики.
 
-- Save and continue недоступно до Apply/Discard; скрытые/неактивные черновики можно явно удалить.
+- Основная кнопка сохранения недоступна до применения или отмены черновиков инструментов. Скрытые и неактивные черновики можно явно удалить.
 
 - Use saved version для Check/экспорта, Don’t save для допустимых переходов; ни один не обходит транзакции ресурсов.
 
-**Действия / элементы:** `Save and continue`, `Use saved version / Don’t save when permitted`, `Cancel`, `Discard module draft`
+**Действия / элементы:** `Save and check` для проверки, `Save and export` для экспорта, `Save and continue` для остальных переходов, `Use saved version / Don’t save when permitted`, `Cancel`, `Discard module draft`
 
 ### Состояния
 

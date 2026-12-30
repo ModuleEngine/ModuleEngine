@@ -152,6 +152,10 @@ mod tests {
     #[test]
     fn unsaved_titles_name_the_action_and_preserve_non_export_choice_labels() {
         assert_eq!(
+            labels(&Action::Check),
+            ("Save before checking?", "Save and check")
+        );
+        assert_eq!(
             labels(&Action::Export(ExportKind::Player)),
             ("Save before exporting?", "Save and export")
         );

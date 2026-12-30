@@ -15,6 +15,8 @@ use std::{
 
 pub use module_engine_editor_composition::ProjectTemplate;
 
+pub(crate) const EMPTY_PROJECT_NAME: &str = "New project";
+
 const EMPTY_GAME_UPDATE: &str =
     "// module-engine-inputs: {}\nfn update(_ctx: &mut ScriptContext) {}\n";
 #[derive(Clone, Debug)]
@@ -232,7 +234,7 @@ pub(super) fn template_document_with_registry(
             }
             game
         });
-        document.name = "New project".into();
+        document.name = EMPTY_PROJECT_NAME.into();
     } else {
         let entry = authoring.template(template.0)?;
         if !composition.module_versions().contains_key(entry.owner) {
