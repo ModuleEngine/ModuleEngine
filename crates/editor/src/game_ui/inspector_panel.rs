@@ -265,15 +265,46 @@ impl GameWorkbench {
             manifest,
         };
         // Reserve a bottom draft summary instead of displacing the first fields.
+        let footer_text = if self.has_inspector_drafts() {
+            "Inspector drafts · unapplied"
+        } else {
+            "Inspector drafts · none"
+        };
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let footer_width = ui
+            .painter()
+            .layout_no_wrap(footer_text.into(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+            + ui.painter()
+                .layout_no_wrap(
+                    "Discard Inspector drafts".into(),
+                    font,
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x
+            + 2. * ui.spacing().button_padding.x
+            + ui.spacing().item_spacing.x;
+        let rows = if footer_width <= ui.available_width() {
+            1.
+        } else {
+            2.
+        };
         let footer_height =
-            crate::app::editor_ui::LIST_ROW_HEIGHT * 2. + crate::app::editor_ui::BLOCK_GAP;
+            rows * crate::app::editor_ui::BUTTON_HEIGHT + rows * ui.spacing().item_spacing.y;
         if self.selected.is_none() {
             ui.label("Select an object in Scene or Hierarchy.");
         }
         if self.play_session {
             ui.label("Play · editing is available after Stop");
         }
-        egui::ScrollArea::vertical().max_height((ui.available_height() - footer_height).max(40.)).show(ui,|ui|{
+        egui::ScrollArea::vertical()
+            .id_salt("inspector-fields")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .min_scrolled_height(0.)
+            .max_height((ui.available_height() - footer_height).max(0.))
+            .show(ui,|ui|{
             if let Some(id) = self.selected
                 && let Some(entity) = resolved.iter().find(|entity| entity.object.id == id)
                 && let Some(scene) = original.scenes.get(&self.scene)
@@ -292,15 +323,10 @@ impl GameWorkbench {
                     ui.label(egui::RichText::new(hierarchy_ui::object_label(object)).strong());
                     ui.small(object.prefab.as_deref().map_or("Local object".into(),|name|format!("Linked template: {name}")));
                     crate::app::editor_ui::section(ui,"Transform");
-                    ui.scope(|ui|{ui.set_max_width(ui.available_width().min(720.));
-                        for(name,values)in ComponentRegistry::TRANSFORM.fields_mut(&mut object.object.transform){
-                            let narrow=ui.available_width()<360.;
-                            if narrow {ui.label(name);}
-                            ui.horizontal(|ui|{
-                                if !narrow{ui.add_sized([crate::app::editor_ui::FORM_LABEL_WIDTH,crate::app::editor_ui::FIELD_HEIGHT],egui::Label::new(egui::RichText::new(name).color(crate::app::editor_ui::SECONDARY)));}
-                                let width=((ui.available_width()-16.)/3.).clamp(20.,160.);
-                                for (axis,value) in ["X","Y","Z"].into_iter().zip(values){ui.add_sized([width,crate::app::editor_ui::FIELD_HEIGHT],egui::DragValue::new(value).speed(0.05).max_decimals(3).prefix(format!("{axis} ")));}
-                            });
+                    ui.scope(|ui| {
+                        ui.set_max_width(ui.available_width().min(720.));
+                        for (name, values) in ComponentRegistry::TRANSFORM.fields_mut(&mut object.object.transform) {
+                            let _ = transform_row(ui, name, values);
                         }
                     });
                     crate::app::ui_kit::labelled_control(ui, "Parent", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
@@ -460,4 +486,67 @@ impl GameWorkbench {
         });
         replacement
     }
+}
+
+// Keep all three axes aligned independently of a long field name or the
+// scrollbar gutter. Units remain available in the field label's hover text.
+pub(super) fn transform_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    values: &mut [f32; 3],
+) -> [egui::Response; 3] {
+    use crate::app::editor_ui as style;
+    ui.push_id(name, |ui| {
+        let narrow = ui.available_width() < 360.;
+        let caption = if name == "Rotation (radians)" {
+            "Rotation (rad)"
+        } else {
+            name
+        };
+        if narrow {
+            ui.label(caption).on_hover_text(name);
+        }
+        let stacked = ui.available_width() < 180.;
+        let layout = if stacked {
+            egui::Layout::top_down(egui::Align::Min)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center)
+        };
+        ui.with_layout(layout, |ui| {
+            if !narrow {
+                ui.add_sized(
+                    [style::FORM_LABEL_WIDTH, style::FIELD_HEIGHT],
+                    egui::Label::new(egui::RichText::new(caption).color(style::SECONDARY))
+                        .truncate(),
+                )
+                .on_hover_text(name);
+            }
+            let width = if stacked {
+                ui.available_width().clamp(1., 160.)
+            } else {
+                ((ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.).clamp(1., 160.)
+            };
+            let [x, y, z] = values;
+            [("X", x, 0), ("Y", y, 1), ("Z", z, 2)].map(|(axis, value, index)| {
+                let response = ui
+                    .add_sized(
+                        [width, style::FIELD_HEIGHT],
+                        egui::DragValue::new(value)
+                            .speed(0.05)
+                            .max_decimals(3)
+                            .prefix(format!("{axis} ")),
+                    )
+                    .on_hover_text(format!("{name} · {axis}"));
+                let stripe = egui::Rect::from_min_max(
+                    response.rect.left_top() + egui::vec2(1., 3.),
+                    response.rect.left_bottom() + egui::vec2(3., -3.),
+                );
+                ui.painter()
+                    .rect_filled(stripe, 1, style::AXIS_COLORS[index]);
+                response
+            })
+        })
+        .inner
+    })
+    .inner
 }

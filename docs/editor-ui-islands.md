@@ -338,7 +338,10 @@ still returns the same game candidate and acknowledgements for Editor validation
 rejection preserves the drafts. Object/Transform/Components/Model and material
 sections are flat. Parent, Color and Template controls have labels. Component
 and Advanced sections preserve their existing collapse IDs. The draft summary
-is below a height-bounded scrolling form. No Custom Rust dependency is added.
+is below a scrollable form with a visible scrollbar. The footer reserves its
+own height. Position, Rotation (rad) and Scale share one label column and
+coloured X/Y/Z marks. Narrow rows put the label above the controls and stack
+the axes if they cannot fit side by side. Hover shows the full field name.
 
 Assets retains `BrowserState` and `BrowserAction`, source-owned scans and the
 existing file transaction boundary. Wide views use 190/220 pt Folders/Details

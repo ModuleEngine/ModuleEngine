@@ -55,6 +55,11 @@ pub const ICON_OBJECT: Color32 = Color32::from_rgb(0xE4, 0xAD, 0x5F);
 pub const ICON_FOLDER: Color32 = LINK;
 pub const ICON_MODULE: Color32 = SUCCESS;
 pub const ICON_COMPONENT: Color32 = Color32::from_rgb(0xB4, 0x8A, 0xE0);
+pub const AXIS_COLORS: [Color32; 3] = [
+    Color32::from_rgb(0xE0, 0x6C, 0x6C),
+    Color32::from_rgb(0x7C, 0xC4, 0x7C),
+    Color32::from_rgb(0x6C, 0xA6, 0xE0),
+];
 pub const FRAME_PADDING: i8 = 5;
 pub const ISLAND_RADIUS: u8 = 12;
 pub const ISLAND_GAP: f32 = 5.;

@@ -7009,6 +7009,152 @@ pub fn update(ctx: &mut ScriptContext) {
     }
 
     #[test]
+    fn inspector_transform_rows_align_and_keep_drag_edits_and_axis_marks() {
+        for width in [120., 240., 436., 720.] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut transform = module_engine_core::Transform::default();
+            let mut rows = Vec::new();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(0.),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    for (name, values) in ComponentRegistry::TRANSFORM.fields_mut(&mut transform) {
+                        rows.push(inspector_panel::transform_row(ui, name, values));
+                    }
+                },
+            );
+            for color in [
+                egui::Color32::from_rgb(0xE0, 0x6C, 0x6C),
+                egui::Color32::from_rgb(0x7C, 0xC4, 0x7C),
+                egui::Color32::from_rgb(0x6C, 0xA6, 0xE0),
+            ] {
+                assert!(output.shapes.iter().any(
+                    |shape| matches!(&shape.shape,egui::Shape::Rect(rect) if rect.fill==color)
+                ));
+            }
+            output.drop_without_applying_deltas();
+            for row in &rows {
+                for control in row {
+                    assert!(control.rect.right() <= width + 0.1);
+                }
+                assert!(!row[0].rect.intersects(row[1].rect));
+                assert!(!row[1].rect.intersects(row[2].rect));
+                assert!((row[0].rect.left() - rows[0][0].rect.left()).abs() < 0.1);
+            }
+            let at = rows[0][0].rect.center();
+            for (time, events) in [
+                (
+                    0.1,
+                    vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                ),
+                (
+                    0.2,
+                    vec![egui::Event::PointerMoved(at + egui::vec2(30., 0.))],
+                ),
+                (
+                    0.3,
+                    vec![egui::Event::PointerButton {
+                        pos: at + egui::vec2(30., 0.),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    }],
+                ),
+            ] {
+                ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        events,
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        for (name, values) in
+                            ComponentRegistry::TRANSFORM.fields_mut(&mut transform)
+                        {
+                            let _ = inspector_panel::transform_row(ui, name, values);
+                        }
+                    },
+                )
+                .drop_without_applying_deltas();
+            }
+            assert!(transform.translation[0] > 0.);
+            assert_eq!(transform.translation[1..], [0., 0.]);
+        }
+    }
+    #[test]
+    fn inspector_short_panel_scrolls_to_the_last_action_without_changing_authored_data() {
+        let composition = source_composition();
+        let mut document = source_document();
+        let original = document.clone();
+        let mut workbench = GameWorkbench::default();
+        workbench.scene = "empty".into();
+        workbench.select(Some(1));
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let mut last_visible = false;
+        for step in 0..8 {
+            let events = if step == 2 {
+                vec![
+                    egui::Event::PointerMoved(egui::pos2(150., 100.)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -10000.),
+                        modifiers: Default::default(),
+                    },
+                ]
+            } else {
+                vec![]
+            };
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(step as f64 * 0.2),
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300., 300.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    workbench.inspector_ui_with_composition(ui, &mut document, &composition);
+                },
+            );
+            if step >= 3 {
+                last_visible |= output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text)
+                        if text.galley.text() == "Create template from selected"
+                        && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
+                });
+            }
+            output.drop_without_applying_deltas();
+        }
+        assert!(
+            last_visible,
+            "The last Inspector action must be reachable by wheel"
+        );
+        assert_eq!(document, original);
+    }
+
+    #[test]
     fn inspector_transform_axes_stay_inside_narrow_form_instead_of_clipping_z() {
         let composition = source_composition();
         for width in [240., 480., 720.] {
