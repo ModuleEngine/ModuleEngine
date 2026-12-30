@@ -24,38 +24,35 @@ Project exposure, native features, package bindings or SDK/lock rules.
 
 ## Reading identity and state
 
-The header shows the current game name and project path, pending author edits,
-the retained profile's ID/version as the **configuration basis**, the renderer
-connected to the unique root viewport and the installed package/editing rights.
-The working configuration is the current project's Engine graph and exposure;
-local Full edits can differ from the published basis. An absent or invalid profile
-is reported as unknown rather than inferred from a crate or game name. No unique
-viewport/connection means no unique connected renderer, not an assumed default.
+The header shows the project, unsaved changes, editing rights and the ID and
+version of the selected profile. Hover over the project name for the path.
+The working configuration includes the current Engine graph and exposed
+settings. Local Full edits can differ from that profile. Missing or invalid
+profile data stays unknown.
 
-The pinned **Technical / Gameplay / Game project** selectors keep the ownership
-groups visible without scrolling through render passes; **Unknown owner** appears
-when needed. Their counts include installed/unselected capabilities, not only
-participating ones. Search uses label, ID and purpose within the selected group.
-The participating renderer appears first in its group. Ownership is source-owned:
+Under **Capabilities**, browse **Technical systems**, **Gameplay packages**
+and **Game project**. **Unknown owner** appears for missing metadata. Counts
+include installed options that the project does not use. The connected renderer
+is selected initially when its description is available. An ambiguous root
+viewport connection cannot identify an active renderer.
 
-- Technical engine subsystems.
-- Reusable gameplay packages.
-- Game-specific rules and tools.
-- Ownership not described, when metadata is absent.
+**Search all groups** matches names, IDs, purpose and declared dependencies
+across the groups. Both `audio.wav` and `audio.playback` find the playback
+service. A filtered-out card has no actions. **Clear** restores the selected
+group. In narrow areas, editing the query shows results and **Back to systems**
+returns from a card to its list.
 
-An installed optional package can be listed without participating in this game.
-This includes concrete rules/tools from other installed example games: project
-ownership identifies game-specific code, while participation identifies its use here.
-The initially selected capability is the connected renderer where its description
-exists. The detail shows purpose, implementation package, kind, declared contract
-version, dependencies and component contracts. Host activation alternatives remain
-“any of”; static component consumption is not dynamic per-instance Custom data.
+Read three facts separately. **Installed** describes the installation.
+**Allowed in project** or **Available in project** describes the project's
+access to the capability. **Authored participation** reflects the applied
+configuration, including declared requests. An installed example may be unused.
+**Unknown** means the evidence is insufficient. None of these facts proves
+that Play works, a device is ready or a Player contains the capability.
 
-Installed, available and participating are separate evidence-backed states.
-Unknown is preserved. Participation describes authored configuration or declared
-usage/request relationships, **not execution, compilation or readiness**. For
-example, an installed audio implementation does not certify an output device,
-and a participating helper library is not an executable graph node.
+Use **Technical details and evidence** for the implementation, contract version,
+dependencies, component contracts and reasons behind the reported states.
+Activation alternatives retain their “any of” meaning. Static component
+consumption cannot establish what a particular Custom instance reads.
 
 <a id="saved-pins"></a>
 
@@ -126,18 +123,34 @@ this project's Engine profile offers.
    Apply checks Full permissions, source availability, profile, lock, resources
    and document validity again. Use **Save Project** to write the file.
 
-The prepared change belongs to one document instance, revision and path.
-After an edit, Undo or Save As, prepare it again. Opening another document or
-starting a new preparation clears the old candidate even if the new preparation
-fails. Switching capability cards keeps the actions and any error on the
-original module.
+A prepared change belongs to one module, document instance, revision and path.
+Use **Review pending change** to return from another card or a filtered list.
+Cancel before preparing a different module. After an edit, Undo or Save As,
+choose **Prepare again**. Opening another document clears the previous choice.
+A failed new preparation leaves no applicable candidate.
 
-For example, if **ARPG sound events** is in use, select **Audio playback
-service** and choose **Edit service request in Gameplay Systems**. Select the
-audio node, choose **Delete selected node**, then **Apply graph draft**.
-This removes the request and keeps the authored cues. Return to **ARPG sound
-events** in Overview and prepare removal. Undo restores the library first
-and the request in a second step.
+If the Scene still uses an older execution structure, choose **Rebuild preview**
+on the module card. This prepares the current authored project with the existing
+library. A failed rebuild keeps the previous preview. The library, history and file
+stay unchanged until their respective actions. When the Scene is ready, review
+the choice and click **Apply composition**. Play and unresolved drafts block edits.
+
+### Two Arenas walkthrough
+
+1. In the active example search for `audio.wav`. Select **Audio playback
+   service**. Under **Requested by**, follow the **Show** button with the
+   stage, node ID and `game.audio`. **View ARPG sound events** opens the module
+   card directly. The service itself stays installed.
+2. In **Gameplay Systems**, check the selected node, then choose **Delete selected
+   node** and **Apply graph draft**. Wait for preparation to finish. The applied
+   graph stops requesting playback and keeps the cue resources. If several nodes
+   are present, inspect each remaining consumer before removing the module.
+3. Choose **Back to Engine Overview**. The editor returns to **ARPG sound events**
+   even when the service request has disappeared. Choose **Prepare removal**.
+   Try **Cancel composition**, then prepare again and apply.
+4. The first **Undo** restores the library. The second restores the graph and its
+   request. Use **Save Project** to persist the state you want to reopen. Existing
+   Player exports remain unchanged.
 
 Disabling an explicitly enabled feature moves its property values into the
 existing inactive archive. Other JSON fields, cue references, schema and state

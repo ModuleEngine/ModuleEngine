@@ -120,6 +120,18 @@ Changes initially live in a local draft: a required pin may be temporarily disco
 
 In the interactive editor, **Apply graph draft** prepares the selected Scene in the background. The current graph and its preview stay available until preparation and a final project policy check both succeed. The editor records the accepted graph as one Undo step and keeps the authored entry scene. If preparation fails, fix the draft and apply it again. Editing the draft, changing the project or stopping preparation cancels the pending application. A late result cannot replace a newer edit.
 
+A link from [Engine Overview](engine-overview.md#composition-edit-v052) checks
+the document, stage, node and module before selecting the target. **Delete
+selected node** sits beside the selection even in a narrow area. **Back to
+Engine Overview** opens the module card. Navigating preserves a compatible
+draft. Resolve incompatible graph or text edits before following a link.
+
+The installed-module list explains exclusions from the current Engine profile.
+Excluded modules cannot be added from the list, canvas or draft JSON. Existing
+nodes and unknown payloads stay intact. A malformed profile blocks additions.
+A legacy project without a profile keeps the previous draft behavior and shows
+unknown availability. Apply still validates the complete graph.
+
 Undo/Redo, JSON application, checkpoints, and merge do not replace the document over an unfinished Gameplay Systems draft. First use **Apply graph draft** or **Discard draft**. Save checks for this draft before applying JSON so that another graph cannot destroy unsaved work.
 
 Canvas coordinates are personal settings, written separately into `.user/full/game-systems-positions.json`; they are not part of the game's ExecutionGraph.
