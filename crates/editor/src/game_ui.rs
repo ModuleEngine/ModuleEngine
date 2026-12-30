@@ -7048,6 +7048,12 @@ pub fn update(ctx: &mut ScriptContext) {
                 assert!(!row[1].rect.intersects(row[2].rect));
                 assert!((row[0].rect.left() - rows[0][0].rect.left()).abs() < 0.1);
             }
+            if width >= 360. {
+                assert!(
+                    rows.last().unwrap()[2].rect.bottom() < 140.,
+                    "oversized transform at width {width}"
+                );
+            }
             let at = rows[0][0].rect.center();
             for (time, events) in [
                 (

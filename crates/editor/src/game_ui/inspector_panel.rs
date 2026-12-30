@@ -512,7 +512,14 @@ pub(super) fn transform_row(
         } else {
             egui::Layout::left_to_right(egui::Align::Center)
         };
-        ui.with_layout(layout, |ui| {
+        // A horizontal layout centered in the whole scroll viewport would
+        // reserve the entire remaining height just for the first row.
+        let height = if stacked {
+            3. * style::FIELD_HEIGHT + 2. * ui.spacing().item_spacing.y
+        } else {
+            style::FIELD_HEIGHT
+        };
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
             if !narrow {
                 ui.add_sized(
                     [style::FORM_LABEL_WIDTH, style::FIELD_HEIGHT],
