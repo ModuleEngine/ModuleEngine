@@ -279,10 +279,19 @@ pub fn validate_package_metadata(root: &Path) -> Result<GraphDocument, String> {
 enum RenderCheck {
     /// An inventory check must verify the delivery of any declared viewport.
     Declared,
-    /// A graphical launch additionally requires a viewport.
-    Required,
     /// A simulation may omit all graphics files. Partial deliveries still fail.
     Headless,
+}
+
+fn declares_viewport(
+    document: &GraphDocument,
+    composition: &module_engine_core::CompositionContext,
+) -> bool {
+    document.root.nodes.iter().any(|node| {
+        composition
+            .modules
+            .has_role(&node.module, module_engine_core::ModuleRole::ViewportOutput)
+    })
 }
 
 fn validate_package_contents_with(
@@ -332,12 +341,7 @@ fn validate_package_contents_with(
     // An incomplete inventory cannot opt the application out of its graph's
     // delivery contract by omitting both the catalog and the shader directory.
     let check_graph = match render {
-        RenderCheck::Declared => document.root.nodes.iter().any(|node| {
-            composition
-                .modules
-                .has_role(&node.module, module_engine_core::ModuleRole::ViewportOutput)
-        }),
-        RenderCheck::Required => true,
+        RenderCheck::Declared => declares_viewport(&document, composition),
         RenderCheck::Headless => false,
     };
     if check_graph || root.join("spirv.json").exists() || root.join(".spirv").exists() {
@@ -546,7 +550,7 @@ fn build_with_services(
     let check = if headless {
         RenderCheck::Headless
     } else {
-        RenderCheck::Required
+        RenderCheck::Declared
     };
     let (document, receipt) = validate_binary(&root, &composition, check)?;
     accept(&document, &receipt.files)?;
@@ -567,6 +571,11 @@ fn build_with_services(
         };
         RenderMode::Headless { world_node: world }
     } else {
+        // A world-only package can pass inventory validation. Give the game
+        // its policy decision before requiring a target for a graphical run.
+        if !declares_viewport(&document, &composition) {
+            return Err("Runtime requires exactly one viewport.output".into());
+        }
         RenderMode::Graph
     };
     let host = GameHost::build(
@@ -882,6 +891,21 @@ mod tests {
         assert_eq!(result.err().as_deref(), Some("wrong game"));
         assert!(!state.exists());
         assert_eq!(fs::read(&project).unwrap(), original);
+
+        let mut accepted = false;
+        let no_viewport = build_with_services(
+            &fixture.root,
+            false,
+            true,
+            crate::composition_at(&fixture.root).unwrap(),
+            |_, _| {
+                accepted = true;
+                Ok(())
+            },
+            || panic!("a graphical launch without a viewport must not start services"),
+        );
+        assert!(accepted);
+        assert!(no_viewport.err().unwrap().contains("viewport.output"));
 
         fs::write(&project, b"{}").unwrap();
         assert!(
@@ -1764,7 +1788,9 @@ mod tests {
         );
         assert!(!fixture.root.join(".work").exists());
         assert!(!fixture.root.join("tools").exists());
-        let error = match build_package_host(&fixture.root, false, false) {
+        let error = match build_checked_package_host(&fixture.root, false, false, None, |_| {
+            panic!("invalid Vulkan delivery must fail before the game sees the package")
+        }) {
             Ok(_) => panic!("Unsealed Vulkan package constructed a native renderer"),
             Err(error) => error,
         };

@@ -287,6 +287,8 @@ Choose a new or empty directory. Export writes the native executable, `project.j
 
 The Editor package check and Native Garden's `--check-content` inspect the declared viewport before starting any services. A Vulkan game fails this check even if both shader locations and their inventory entries were removed. Re-export the game to restore them. Software rendering needs no game shader catalog. An explicit `--headless-check` can run a simulation with no shader delivery at all, but still checks any supplied shader files.
 
+The game sees the validated document and its file inventory before a graphical launch requires a viewport. This lets the game reject a world-only package with its own explanation. If it accepts the package, a graphical launch still stops before services start when the viewport is missing. An invalid delivery for a declared viewport fails validation before game policy runs.
+
 The exported README describes launch requirements and directs players to the
 selected game's on-screen controls. Escape and restart actions belong to that
 game. Two Arenas uses Escape to close Player. In Crate Garden, Escape pauses or
@@ -340,6 +342,8 @@ python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
 Each profile describes a specific fixture. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources, no retired Rust sources and empty shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
 
 The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. The checker rejects a stock Forward shader signature in the executable. It verifies typed shader IDs, variant uniqueness and SPIR-V hashes. Both export and load reject non-empty shader maps and recognizable HLSL entry points in decoded project string values. These checks cannot rule out arbitrary or encoded source text. This check complements the package loader and execution tests.
+
+The check treats a decoded string as shader code if it contains all four characters `{`, `}`, `(`, `)` and either `:` followed by `SV_` or `[` followed by `numthreads`. The marker ignores ASCII case and allows whitespace after the delimiter. A plain mention of `SV_Target` passes. An example program in a help string can also trigger rejection. Keep such examples in authoring documentation.
 
 Native reference deliveries contain no author-written Rust source or script
 worker metadata. The checker rejects those retired package forms; a historical
