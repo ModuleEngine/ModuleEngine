@@ -2,6 +2,8 @@
 
 [English](editor-ui-views.md) | [Русский](ru/editor-ui-views.md) | [Catalogue](editor-ui-catalog.md)
 
+> **Visual numbers and colours superseded.** The look, density, colours and sizes in this document are replaced by [Islands Dark design](editor-ui-islands.md) (see [what is superseded](editor-ui-islands.md#superseded)). Behavioural rules here stay valid.
+
 Complete EN/RU meaning comes from one bilingual catalogue. All pictures are design proposals, not running-editor captures. Mockup UI is English under the language contract. Eight state categories are specified per surface, including explained N/A. An existing surface does not mean its proposed layout is implemented.
 
 <a id="v01"></a>

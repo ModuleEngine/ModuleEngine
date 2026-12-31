@@ -101,6 +101,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 - [Справочник по окнам и диалогам](editor-ui-catalog.md)
 - [Компоновка окон композиции, Inspector и Assets](editor-ui-hierarchy.md)
 - [Исследование и открытые вопросы интерфейса](editor-ui-design.md)
+- [Дизайн Islands Dark: цвета, формы, экраны, порядок реализации](editor-ui-islands.md)
 - [Геометрия, ввод и параметры интерфейса](editor-ui-spec.md)
 - [Порядок проектирования и ревью UI](editor-ui-skills.md)
 - [План по упрощению работы в редакторе](editor-clarity-plan.md)

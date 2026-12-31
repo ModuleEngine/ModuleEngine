@@ -18,7 +18,7 @@ $env:MODULE_ENGINE_DIAGNOSTIC_USER_ROOT = (Resolve-Path personal).Path
 ## Постэффект HLSL
 
 1. Откройте `.\full\ModuleEngine.exe .\milestone\demo\project.json`. Нажмите **Play**, чтобы увидеть синий куб с пакетом A. Нажмите **Stop**. Скопируйте `full/examples/modular-post-effect/passes/b/1.0.0/` (оба файла `pass.json` и `effect.hlsl`) в `milestone/demo/assets/gpu/passes/b/1.0.0/`.
-2. В режиме **Engine** откройте **Windows → Composition → Engine Overview → Alternatives**. Нажмите **Refresh**, затем **Open pass mf-effect**. В **Post effect package** выберите **b 1.0.0**. Full подготовит шейдер через DXC. Нажмите **Play**. Куб станет розовым, потому что B циклически переставляет цветовые каналы. Связи прохода и `gain` 0.72 сохранятся.
+2. В режиме **Engine** откройте **Windows → Engine → Engine Overview → Alternatives**. Нажмите **Refresh**, затем **Open pass mf-effect**. В **Post effect package** выберите **b 1.0.0**. Full подготовит шейдер через DXC. Нажмите **Play**. Куб станет розовым, потому что B циклически переставляет цветовые каналы. Связи прохода и `gain` 0.72 сохранятся.
 3. Нажмите **Stop** и **Save**, закройте и снова откройте проект. Убедитесь, что выбран **b 1.0.0**. Через **File → Export → Windows Player…** экспортируйте в новый каталог и запустите его `Player.exe`. Скомпилированный шейдер даст тот же цвет. Экспортируйте описанную ниже копию Team, пока выбран B.
 4. Чтобы отключить B, выберите **a 1.0.0** на том же проходе в Full. Сохраните и снова откройте проект. Куб снова синий с тем же `gain`. Повторите экспорт, чтобы обновить Player.
 

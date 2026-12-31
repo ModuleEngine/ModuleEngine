@@ -122,7 +122,7 @@ python3 scripts/verify.py --profile native --plan
 | `export-reproducibility` | Собирает два независимых Release Editor и дважды экспортирует одну активную Custom-сцену из отдельных каталогов исходников и сборки. | Только Windows. Сохраняет оба манифеста Player и сырые worker, оба бинарника Team Editor и свидетельства работы меню в автономном Player. |
 | `package` | Две ignored проверки `game_package`: native target modes и concurrent immutable snapshots. Они собирают минимальные Cargo fixtures и исполняют их продукты. | **Не реальный Full/Team/Player game export, relocation или полная приёмка поставки.** Эти CLI-проверки остаются адресным/legacy маршрутом. |
 
-Linux CI дополнительно запускает `native-window-acquire-recovery` в Xvfb с Mesa и слоем проверки Khronos. Тест прерывает запись после получения изображения swapchain, повторяет отрисовку после сброса fence без submit и проверяет закрытие окна после ошибки. На Windows эту проверку можно запустить отдельно при наличии рабочего стола Vulkan.
+Linux CI дополнительно запускает `native-window-acquire-recovery` в Xvfb с Mesa и слоем проверки Khronos. Тест прерывает запись после получения изображения swapchain, повторяет отрисовку после сброса fence без submit и проверяет закрытие окна после ошибки. После восстановления прямоугольник с отсечением должен покрывать ровно ожидаемые пиксели при масштабе 100% и 150%, включая последнюю строку и столбец. На Windows эту проверку можно запустить отдельно при наличии рабочего стола Vulkan.
 
 <a id="module-parity"></a>
 

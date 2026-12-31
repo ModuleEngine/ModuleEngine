@@ -10,6 +10,48 @@ use winit::{
     window::WindowId,
 };
 
+// Exercise the actual painter after recovery, including both sides of every
+// scissor edge. A fractional origin used to cut off the Inspector's Z border.
+fn check_fractional_clip(gpu: &mut Gpu, blank: &[u8]) {
+    let texture = TextureId::Managed(0);
+    let mut delta = TexturesDelta::default();
+    delta.push(
+        texture,
+        egui::epaint::ImageDelta::full(
+            egui::ColorImage::filled([1, 1], Color32::WHITE),
+            egui::TextureOptions::NEAREST,
+        ),
+    );
+    let mut mesh = Mesh::with_texture(texture);
+    mesh.add_rect_with_uv(
+        Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(40., 40.)),
+        Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+        Color32::WHITE,
+    );
+    let draw = [ClippedPrimitive {
+        clip_rect: Rect::from_min_max(egui::pos2(7.9, 5.9), egui::pos2(26., 24.)),
+        primitive: Primitive::Mesh(mesh),
+    }];
+    let width = gpu.extent()[0] as usize;
+    let (background, tail) = blank.as_chunks::<4>();
+    assert!(tail.is_empty());
+    for (scale, xs, ys) in [(1., 8..26, 6..24), (1.5, 12..39, 9..36)] {
+        let (_, pixels) = gpu.paint(&draw, &mut delta, scale, true).unwrap().unwrap();
+        let pixels = pixels.unwrap();
+        assert_eq!(pixels.len(), blank.len());
+        let (rgba, tail) = pixels.as_chunks::<4>();
+        assert!(tail.is_empty());
+        for (i, (pixel, bg)) in rgba.iter().zip(background).enumerate() {
+            let (x, y) = (i % width, i / width);
+            assert_eq!(
+                pixel != bg,
+                xs.contains(&x) && ys.contains(&y),
+                "clip at ({x}, {y}), scale {scale}"
+            );
+        }
+    }
+}
+
 struct RecoveryCheck;
 impl ApplicationHandler for RecoveryCheck {
     fn resumed(&mut self, events: &ActiveEventLoop) {
@@ -59,6 +101,7 @@ impl ApplicationHandler for RecoveryCheck {
             .unwrap();
         assert_ne!(replaced, gpu.root.frames.swapchain);
         assert_eq!(retry.1, frame.1);
+        check_fractional_clip(&mut gpu, retry.1.as_deref().unwrap());
         // Closing immediately on the error is the normal Editor/Player path.
         assert!(
             gpu.paint(&bad, &mut TexturesDelta::default(), 1., false)

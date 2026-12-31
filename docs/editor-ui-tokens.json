@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "proposal",
+  "status": "spacing, typography, chrome, control, color and native_density are superseded by editor-ui-islands-tokens.json (see editor-ui-islands.md); other groups still apply",
   "date": "2026-11-14",
   "unit": "egui logical point",
   "spacing": { "unit": 4, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32 },

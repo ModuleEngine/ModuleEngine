@@ -586,19 +586,22 @@ impl<A: Allocator> Renderer<A> {
             let clip_rect = p.clip_rect;
             match &p.primitive {
                 Primitive::Mesh(m) => {
-                    let clip_x = clip_rect.min.x * pixels_per_point;
-                    let clip_y = clip_rect.min.y * pixels_per_point;
-                    let clip_w = clip_rect.max.x * pixels_per_point - clip_x;
-                    let clip_h = clip_rect.max.y * pixels_per_point - clip_y;
+                    // Round and clamp both edges in physical pixels. Truncating the
+                    // origin and the span separately can clip the last column or row.
+                    let clip = egui::epaint::ViewportInPixels::from_points(
+                        &clip_rect,
+                        pixels_per_point,
+                        [extent.width, extent.height],
+                    );
 
                     let scissors = [vk::Rect2D {
                         offset: vk::Offset2D {
-                            x: (clip_x as i32).max(0),
-                            y: (clip_y as i32).max(0),
+                            x: clip.left_px,
+                            y: clip.top_px,
                         },
                         extent: vk::Extent2D {
-                            width: clip_w.min(screen_width) as _,
-                            height: clip_h.min(screen_height) as _,
+                            width: clip.width_px as u32,
+                            height: clip.height_px as u32,
                         },
                     }];
 

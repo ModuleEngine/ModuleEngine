@@ -439,23 +439,13 @@ impl Editor {
                 self.workflow_shortcuts(ctx);
                 let command_ctx = ctx.clone();
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(editor_ui::CANVAS).inner_margin(0))
+                    .frame(super::ui_kit::island_host_frame())
                     .show(ctx, |ui| {
                         if self.area_drag.is_some() {
                             ui.disable();
                         }
-                        if self.workflow.blocks_document_edits() || self.scene_source_ui.active() {
-                            ui.label(
-                                "Complete the current dialog or operation in the main window.",
-                            );
-                            if ui.button("Focus main window").clicked() {
-                                command_ctx.send_viewport_cmd_to(
-                                    egui::ViewportId::ROOT,
-                                    egui::ViewportCommand::Focus,
-                                );
-                            }
-                            return;
-                        }
+                        let blocked = self.workflow.blocks_document_edits() || self.scene_source_ui.active();
+                        if blocked { ui.disable(); }
                         let active = self.active_window();
                         let response = self.active_layout_mut().draw_host(ui, available, active, Some(area.id));
                         self.personal_dirty |= response.changed;
@@ -499,6 +489,20 @@ impl Editor {
                         dividers.finish(ui);
                         for id in response.detach_panes { self.detach_editor_area(id, &command_ctx); }
                         self.draw_area_drop_preview(ui);
+                        if blocked {
+                            // Overlay the notice without replacing or shifting the saved areas.
+                            egui::Area::new(egui::Id::new(("blocked-host-notice", area.id)))
+                                .anchor(egui::Align2::CENTER_TOP, egui::Vec2::new(0., 5.))
+                                .order(egui::Order::Foreground).show(&command_ctx, |ui| {
+                                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                        ui.label("Complete the current operation in the main window.");
+                                        if ui.button("Focus main window").clicked() {
+                                            command_ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                                        }
+                                    });
+                                });
+                        }
+
                     });
                 ctx.request_repaint_after(std::time::Duration::from_millis(if self.playing {
                     16

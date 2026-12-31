@@ -26,8 +26,8 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Engine preset; Windows → Composition → Engine Overview; opening reuses a matching area.",
-        "ru": "Раскладка Engine; Windows → Composition → Engine Overview; открытие использует подходящую область."
+        "en": "Engine preset; Windows → Engine → Engine Overview; opening reuses a matching area.",
+        "ru": "Раскладка Engine; Windows → Engine → Engine Overview; открытие использует подходящую область."
       },
       "editing_rights": {
         "en": "Current tool requires Engine authoring/source availability; a retained unavailable area shows a reason, not unlocked Team access.",
@@ -65,8 +65,8 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Windows → Module Blueprint; Overview opens the actual selected root scope.",
-        "ru": "Windows → Module Blueprint; Overview открывает настоящий выбранный корневой граф."
+        "en": "Windows → Engine → Module Blueprint; Overview opens the actual selected root scope.",
+        "ru": "Windows → Engine → Module Blueprint; Overview открывает настоящий выбранный корневой граф."
       },
       "editing_rights": {
         "en": "Full with matching complete sources; existing source and candidate validation remain authoritative.",
@@ -103,8 +103,8 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Windows → Module Library; Add Node and RMB use the same scope-aware catalogue.",
-        "ru": "Windows → Module Library; Add Node и ПКМ используют тот же каталог по области."
+        "en": "Windows → Engine → Module Library; Add Node and RMB use the same scope-aware catalogue.",
+        "ru": "Windows → Engine → Module Library; Add Node и ПКМ используют тот же каталог по области."
       },
       "editing_rights": {
         "en": "Real graph scope, installed descriptors and Full/Team/source rules; no global bypass list.",
@@ -140,8 +140,8 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Overview configuration route or Windows → Engine Exposure.",
-        "ru": "Переход настройки из Overview или Windows → Engine Exposure."
+        "en": "Overview configuration route or Windows → Engine → Engine Exposure.",
+        "ru": "Переход настройки из Overview или Windows → Engine → Engine Exposure."
       },
       "editing_rights": {
         "en": "Full and complete matching sources only; Project cannot add architecture or widen its own exposure.",
@@ -411,8 +411,8 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Windows → Gameplay Systems; Overview opens a real system node when available.",
-        "ru": "Windows → Gameplay Systems; Overview открывает настоящую ноду системы, если доступна."
+        "en": "Windows → Engine → Gameplay Systems; Overview opens a real system node when available.",
+        "ru": "Windows → Engine → Gameplay Systems; Overview открывает настоящую ноду системы, если доступна."
       },
       "editing_rights": {
         "en": "Current Engine-authoring gate and frozen Team schedule apply even to gameplay-owned systems; Stop Play before schedule Apply.",
@@ -1606,6 +1606,8 @@
         "ru": "Проверка зависит от действия; операции ресурсов не обходятся отказом от сохранения."
       },
       "command_routes": [
+        "Save and check",
+        "Save and export",
         "Save and continue",
         "Use saved version / Don’t save when permitted",
         "Cancel",

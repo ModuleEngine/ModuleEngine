@@ -427,7 +427,7 @@ impl SceneViewportState {
         {
             response.request_focus();
         }
-        let keyboard = response.has_focus() && !ui.ctx().text_edit_focused();
+        let keyboard = ui.is_enabled() && response.has_focus() && !ui.ctx().text_edit_focused();
         if keyboard && !ui.input(|input| input.pointer.button_down(egui::PointerButton::Secondary))
         {
             frame_selected |=
@@ -568,7 +568,7 @@ impl SceneViewportState {
                 .map(|hit| hit.id);
             actions.push(SceneAction::Select(id));
         }
-        if !self.camera_fly {
+        if !self.camera_fly && ui.is_enabled() {
             self.asset_drop(ui, &response, rect, snapshot, image_current, &mut actions);
         }
         actions
@@ -825,17 +825,10 @@ impl SceneViewportState {
                 color,
             );
         }
-        let help = if self.gesture.is_some() {
-            "Esc: cancel · release LMB: apply"
-        } else {
-            "RMB: WASD fly · Q/E down/up · wheel speed · MMB orbit · Shift+MMB pan · wheel zoom · F focus"
-        };
-        painter.text(
-            rect.left_bottom() + Vec2::new(9., -9.),
-            egui::Align2::LEFT_BOTTOM,
-            help,
-            FontId::proportional(11.),
-            Color32::from_rgb(187, 201, 216),
+        crate::app::editor_ui::paint_scene_hint(
+            &painter,
+            &self.overlay_rects,
+            self.gesture.is_some(),
         );
         let overlay_error = self
             .overlay
@@ -1017,7 +1010,10 @@ impl SceneViewportState {
         use crate::app::editor_ui::{self, Icon};
         self.overlay_rects.clear();
         self.overlay_targets.clear();
-        if rect.width() < 64. || rect.height() < 28. {
+        // These tool Areas share Foreground order with Modal. A disabled
+        // background must not leave independent Areas above its modal dialog.
+        // Keep the ordinary enabled toolbar and the retained Scene image.
+        if !ui.is_enabled() || rect.width() < 64. || rect.height() < 28. {
             return false;
         }
         let ctx = ui.ctx().clone();
@@ -1579,6 +1575,126 @@ mod tests {
         );
         assert_eq!(requested, [2400, 1500]);
     }
+    #[test]
+    fn disabled_scene_tools_do_not_cover_modals_or_accept_background_input() {
+        fn draw(
+            ctx: &egui::Context,
+            state: &mut SceneViewportState,
+            disabled: bool,
+            time: f64,
+            events: Vec<egui::Event>,
+        ) -> egui::FullOutput {
+            ctx.run_ui(input(time, events), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if disabled {
+                        ui.disable();
+                    }
+                    let actions = state.interact(ui, &objects(), &snapshot(), Some(7), false);
+                    if disabled {
+                        assert!(actions.is_empty());
+                    }
+                });
+                if disabled {
+                    egui::Modal::new(egui::Id::new("scene-modal-regression"))
+                        .frame(crate::app::ui_kit::dialog_frame())
+                        .show(ui.ctx(), |ui| {
+                            ui.label("Modal foreground content");
+                        });
+                }
+            })
+        }
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut state = SceneViewportState::default();
+        for time in [0., 0.1, 0.2] {
+            draw(&ctx, &mut state, false, time, vec![]).drop_without_applying_deltas();
+        }
+        let rotate = state.overlay_targets["Rotate"].center();
+        let camera = state.camera;
+        let tool = state.tool;
+        // A held canvas key or a click at a former foreground control must
+        // remain background input while the document UI is disabled.
+        for (time, pressed) in [(0.3, true), (0.4, false), (0.5, false)] {
+            let output = draw(
+                &ctx,
+                &mut state,
+                true,
+                time,
+                vec![
+                    egui::Event::PointerMoved(rotate),
+                    button(rotate, pressed),
+                    key_event(egui::Key::R, pressed),
+                ],
+            );
+            assert!(state.overlay_rects.is_empty());
+            assert!(state.overlay_targets.is_empty());
+            assert!(state.tool == tool);
+            assert_eq!(state.camera, camera);
+            assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text().contains("Speed"))));
+            if time >= 0.4 {
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == "Modal foreground content")));
+            }
+            output.drop_without_applying_deltas();
+        }
+        // Positive control: normal Scene chrome comes back and still works.
+        for time in [0.6, 0.7, 0.8] {
+            draw(&ctx, &mut state, false, time, vec![]).drop_without_applying_deltas();
+        }
+        let rotate = state.overlay_targets["Rotate"].center();
+        for (time, pressed) in [(0.9, true), (1., false)] {
+            draw(
+                &ctx,
+                &mut state,
+                false,
+                time,
+                vec![egui::Event::PointerMoved(rotate), button(rotate, pressed)],
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(state.tool == Tool::Rotate);
+
+        // A detached host can become disabled after a drag started, before release.
+        for blocked in [false, true] {
+            let ctx = egui::Context::default();
+            let mut state = SceneViewportState::default();
+            frame(&ctx, &mut state, vec![], None, false, 0.);
+            let point = state.rect.unwrap().center();
+            frame(
+                &ctx,
+                &mut state,
+                vec![egui::Event::PointerMoved(point), button(point, true)],
+                None,
+                false,
+                0.1,
+            );
+            egui::DragAndDrop::set_payload(
+                &ctx,
+                AssetDrag {
+                    id: "mesh".into(),
+                    reference: "asset://mesh".into(),
+                    path: "assets/mesh.glb".into(),
+                    kind: AssetKind::Model,
+                },
+            );
+            let mut dropped = false;
+            let output = ctx.run_ui(input(0.2, vec![button(point, false)]), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if blocked {
+                        ui.disable();
+                    }
+                    let actions = state.interact(ui, &objects(), &snapshot(), None, false);
+                    dropped |= actions
+                        .iter()
+                        .any(|action| matches!(action, SceneAction::DropModel { .. }));
+                });
+            });
+            output.drop_without_applying_deltas();
+            assert_eq!(dropped, !blocked, "model release with disabled={blocked}");
+        }
+    }
+
     #[test]
     fn fractional_dock_rect_uses_pixel_aligned_image_and_input_at_each_dpi() {
         for dpi in [1., 1.5, 2.] {

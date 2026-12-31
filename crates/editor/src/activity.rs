@@ -117,8 +117,8 @@ pub fn draw_activity(ui: &mut egui::Ui, activities: &[ActivitySnapshot]) -> bool
 fn activity_color(ui: &egui::Ui, state: ActivityState) -> Color32 {
     match state {
         ActivityState::Running => ui.visuals().text_color(),
-        ActivityState::Succeeded => Color32::from_rgb(128, 207, 161),
-        ActivityState::Failed => Color32::from_rgb(246, 134, 130),
+        ActivityState::Succeeded => crate::app::ui_kit::tokens::SUCCESS,
+        ActivityState::Failed => crate::app::ui_kit::tokens::ERROR,
     }
 }
 

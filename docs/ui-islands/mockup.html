@@ -1,0 +1,253 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ModuleEngine Editor: Islands Dark mock-up</title>
+<style>
+body{margin:0;background:#0b1018}
+button{font-family:inherit;cursor:pointer}
+.ed{font-size:12px;line-height:16px;color:var(--t1)}
+.pane{background:var(--pane);display:flex;flex-direction:column;min-height:0;min-width:0;border-radius:12px;overflow:hidden}
+.ph{height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;font-weight:600;flex:none}
+.pb{padding:6px;display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;overflow:hidden}
+.sec{overflow:hidden;background:transparent;flex:none}
+.pb>.sec{margin-left:-6px;margin-right:-6px}
+.cols>.sec+.sec{border-left:1px solid var(--line2)}
+.sh{height:26px;background:var(--sh);display:flex;align-items:center;gap:6px;padding:0 8px;font-weight:600}
+.sb{padding:8px 10px;display:flex;flex-direction:column;gap:8px}
+.row{display:grid;grid-template-columns:92px 1fr;gap:8px;align-items:center}
+.lb{color:var(--t2)}
+.fld{height:24px;background:var(--inp);border:1px solid var(--line2);border-radius:6px;padding:0 6px;line-height:22px;box-sizing:border-box;color:var(--t1);white-space:nowrap;overflow:hidden}
+.btn{height:26px;line-height:24px;padding:0 10px;border-radius:6px;background:var(--btn);border:1px solid var(--btnb);box-sizing:border-box;white-space:nowrap}
+.btnp{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:600}
+.btnd{background:transparent;border-color:transparent;color:var(--t3)}
+.ib{width:26px;height:26px;line-height:26px;text-align:center;border-radius:6px;background:transparent;box-sizing:border-box;flex:none;color:var(--t2)}
+.li{height:26px;display:flex;align-items:center;gap:6px;padding:0 8px;flex:none;margin:0 2px;border-radius:6px}
+.zb>.li:nth-child(even){background:var(--zebra)}
+.sel{background:var(--sel)!important}
+.ic{width:14px;height:14px;flex:none}
+.si{display:inline-block;vertical-align:middle;flex:none}
+.ib{display:flex;align-items:center;justify-content:center}
+.ico{background:#E4AD5F;transform:rotate(45deg) scale(.8)}
+.icf{background:#71A1FE;height:10px;border-radius:1px 3px 2px 2px}
+.icm{background:#6DB083;border-radius:6px}
+.icc{background:#b48ae0}
+.bdg{padding:0 7px;border-radius:9px;line-height:16px;font-size:11px;background:#2A6E47;color:#CDE5D1;white-space:nowrap}
+.bw{background:#694820;color:#FADBB3}
+.bn{background:#33353B;color:#D1D3D9}
+.hq{width:14px;height:14px;border-radius:7px;border:1px solid var(--line3);color:var(--t2);font-size:10px;line-height:12px;text-align:center;flex:none}
+.sep{width:1px;height:18px;background:var(--line2);flex:none}
+.mono{font-family:ui-monospace,Consolas,monospace;color:var(--t2)}
+.ax{height:24px;background:var(--inp);border:1px solid var(--line2);border-radius:6px;line-height:22px;padding:0 6px 0 8px;box-sizing:border-box}
+.dlg{background:var(--bar);border:1px solid #33353B;border-radius:12px;box-shadow:0 12px 40px #000a;overflow:hidden}
+.dt{height:38px;display:flex;align-items:center;padding:0 14px;font-size:14px;font-weight:600}
+.df{padding:8px 14px 12px;display:flex;justify-content:flex-end;gap:8px}
+
+body{background:#0b1018;color:#D1D3D9;font-family:system-ui,'Segoe UI',sans-serif;margin:0;padding:24px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:28px 0 8px;color:#9FA2A8;font-weight:600}
+.note{font-size:13px;color:#9FA2A8;max-width:900px;line-height:19px}
+.frame{display:inline-block}
+</style></head><body style="--bg:#26282C;--pane:#191A1C;--ph:#191A1C;--line:#2B2D32;--line2:#40434A;--sbody:#191A1C;--sh:#212326;--inp:#141516;--btn:transparent;--btnb:#40434A;--dis:#212326;--zebra:#212326;--well:#141516;--bar:#26282C;--sel:#33353B;--acc:#3871E1;--onacc:#ffffff;--t1:#D1D3D9;--t2:#9FA2A8;--t3:#73767C;--line3:#5F6269;--vp:#212326;--dim:#101112;">
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-obj" viewBox="0 0 16 16"><path d="M8 1.8 13.5 4.9v6.2L8 14.2 2.5 11.1V4.9z M2.5 4.9 8 8l5.5-3.1 M8 8v6.2" fill="none" stroke="#E4AD5F" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+<symbol id="i-fold" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.7H13c.7 0 1.2.5 1.2 1.2v5.9c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z" fill="none" stroke="#71A1FE" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+<symbol id="i-mod" viewBox="0 0 16 16"><path d="M8 1.6l5.4 3.1v6.6L8 14.4l-5.4-3.1V4.7z" fill="none" stroke="#6DB083" stroke-width="1.2" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="#6DB083" stroke-width="1.2"/></symbol>
+<symbol id="i-cmp" viewBox="0 0 16 16"><g fill="none" stroke="#b48ae0" stroke-width="1.2" stroke-linejoin="round"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1"/></g></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 2.8v10.4L13 8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+<symbol id="i-stop" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+<symbol id="i-redo" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7 M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-move" viewBox="0 0 16 16"><path d="M8 1.8v12.4 M1.8 8h12.4 M8 1.8 6.3 3.5 M8 1.8l1.7 1.7 M8 14.2l-1.7-1.7 M8 14.2l1.7-1.7 M1.8 8l1.7-1.7 M1.8 8l1.7 1.7 M14.2 8l-1.7-1.7 M14.2 8l-1.7 1.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-rot" viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 8 2.8 M8 .8l2.2 2-2.2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-scl" viewBox="0 0 16 16"><path d="M3 13 13 3 M8.5 3H13v4.5 M7.5 13H3V8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></g></symbol>
+<symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4h8 M5.5 8h8 M5.5 12h8 M2.5 4h.1 M2.5 8h.1 M2.5 12h.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-dv" viewBox="0 0 16 16"><path d="M8 3.5h.1 M8 8h.1 M8 12.5h.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-dh" viewBox="0 0 16 16"><path d="M3.5 8h.1 M8 8h.1 M12.5 8h.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4.5h11 M2.5 8h11 M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-cd" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-cr" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</defs></svg>
+<h1>ModuleEngine Editor: Islands Dark mock-up</h1>
+<div class="note">Static HTML drawing of the approved editor look (not a screenshot of the editor). Sizes are in egui points at 100% zoom. Design rules: docs/editor-ui-islands.md. Rendered PNGs: screens/. The theme values are JetBrains Islands Dark; the icons and everything else are original.</div>
+<h2 id="project">project</h2><div class="frame" id="s-project" style=""><div class="ed" style="width:1580px;height:940px;background:var(--bg);display:flex;flex-direction:column;gap:5px;padding:5px;box-sizing:border-box;position:relative"><div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 6px;background:var(--bar);flex:none">
+<div style="display:flex;gap:12px;padding:0 6px"><span>File</span><span>Edit</span><span>Tools</span><span>Windows</span></div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div style="padding:0 12px;height:24px;line-height:24px;color:var(--t2)">Engine</div><div style="padding:0 12px;height:24px;line-height:24px;border-radius:6px;background:var(--sel)">Project</div><div style="padding:0 8px;line-height:24px;color:var(--t2)">+</div></div><div class="sep"></div>
+<div style="font-weight:600;font-size:13px;min-width:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto">ModuleEngine / Neutral scene</div><div class="bdg bw" style="flex:none">Unsaved</div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-play"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-stop"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-redo"/></svg></div></div><div class="sep"></div>
+<div class="btn">Save</div><div style="flex:1;min-width:0"></div><div class="bdg bn" style="flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">Full &middot; sources checked</div>
+</div>
+
+
+<div style="flex:1;display:flex;gap:5px;min-height:0">
+<div style="flex:1;display:flex;flex-direction:column;gap:4px;min-width:0">
+<div class="pane" style="height:500px;flex:none">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Scene<div style="flex:1"></div><span style="color:var(--t2);font-weight:400">Speed 8.0</span><div class="sep"></div><div class="ib" style="height:22px;width:22px;line-height:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-dv"/></svg></div></div>
+<div style="flex:1;background:var(--vp);position:relative">
+<div style="position:absolute;left:6px;top:6px;display:flex;flex-direction:column;gap:2px"><div class="ib" style="background:var(--sel);border-color:var(--sel);color:var(--t1)"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-move"/></svg></div><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-rot"/></svg></div><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-scl"/></svg></div></div>
+<div style="position:absolute;left:50%;top:50%;width:72px;height:72px;margin:-36px 0 0 -36px;background:#efe3a8;border-radius:10px;transform:rotate(12deg)"></div>
+<div style="position:absolute;left:8px;bottom:6px;color:var(--t2)">RMB fly &middot; wheel speed &middot; MMB orbit &middot; F focus</div>
+</div></div>
+<div class="pane" style="flex:1">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-fold"/></svg>Assets<div class="sep"></div><div class="bdg bn">3 folders</div><div style="flex:1"></div><div class="ib" style="height:22px;width:22px;line-height:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-dv"/></svg></div></div>
+<div class="pb" style="padding:6px">
+<div style="display:flex;gap:4px;align-items:center;flex:none"><div class="btn" style="background:var(--sel);border-color:var(--sel)">Assets</div><div class="btn">Trash 0</div><div class="sep"></div><div class="btn">Import&hellip;</div><div class="btn">New folder&hellip;</div><div class="btn">New material&hellip;</div><div style="flex:1"></div><div class="fld" style="width:240px;color:var(--t3)">Search this folder</div><div class="btn">All types <svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></div><div class="ib" style="background:var(--sel);border-color:var(--sel);color:var(--t1)"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-grid"/></svg></div><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-menu"/></svg></div></div>
+<div style="display:flex;gap:4px;align-items:center;flex:none"><div class="bdg bn">Project</div><span style="color:var(--t3)">/</span><div class="bdg bn">assets</div></div>
+<div class="cols" style="flex:1;display:flex;gap:0;min-height:0;margin:0 -6px">
+<div class="sec" style="width:190px;display:flex;flex-direction:column"><div class="sh">Folders</div><div class="zb" style="display:flex;flex-direction:column"><div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-fold"/></svg>Project</div><div class="li sel"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-fold"/></svg>assets</div><div class="li" style="padding-left:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-fold"/></svg>audio</div><div class="li" style="padding-left:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-fold"/></svg>engine-contracts</div><div class="li" style="padding-left:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-fold"/></svg>models</div></div></div>
+<div class="sec" style="flex:1;background:transparent"><div class="sh">Contents <span style="color:var(--t2);font-weight:400">&middot; 0 files</span></div><div style="padding:8px;display:flex;gap:8px;flex-wrap:wrap"><div style="width:88px;text-align:center"><div style="height:48px;background:var(--zebra);border:1px solid var(--line);border-radius:3px;display:flex;align-items:center;justify-content:center"><svg class="si" width="30" height="30" viewBox="0 0 16 16"><use href="#i-fold"/></svg></div><div>audio</div></div><div style="width:88px;text-align:center"><div style="height:48px;background:var(--zebra);border:1px solid var(--line);border-radius:3px;display:flex;align-items:center;justify-content:center"><svg class="si" width="30" height="30" viewBox="0 0 16 16"><use href="#i-fold"/></svg></div><div>engine-contracts</div></div><div style="width:88px;text-align:center"><div style="height:48px;background:var(--zebra);border:1px solid var(--line);border-radius:3px;display:flex;align-items:center;justify-content:center"><svg class="si" width="30" height="30" viewBox="0 0 16 16"><use href="#i-fold"/></svg></div><div>models</div></div></div></div>
+<div class="sec" style="width:220px"><div class="sh">Details</div><div class="sb" style="color:var(--t3)">Select an asset to see its details.</div></div>
+</div></div></div>
+</div>
+
+<div style="width:440px;display:flex;flex-direction:column;gap:4px;flex:none">
+<div class="pane" style="height:230px;flex:none">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-obj"/></svg>Hierarchy<div class="sep"></div><div class="bdg bn">1 object</div><div style="flex:1"></div><div class="ib" style="height:22px;width:22px;line-height:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-dv"/></svg></div></div>
+<div class="pb" style="padding:6px">
+<div style="display:flex;gap:4px;flex:none"><div class="fld" style="flex:1;color:var(--t3)">Search objects</div><div class="ib">+</div></div>
+<div class="sec" style="flex:1;background:transparent"><div class="zb" style="display:flex;flex-direction:column"><div class="li sel"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-obj"/></svg>Object 1<div style="flex:1"></div><span style="color:var(--t2)">entry scene</span></div></div></div>
+</div></div>
+<div class="pane" style="flex:1">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Inspector<div style="flex:1"></div><div class="ib" style="height:22px;width:22px;line-height:22px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-dv"/></svg></div></div>
+<div class="pb" style="padding:6px">
+<div class="sec"><div class="sh"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-obj"/></svg>Object<div style="flex:1"></div><div class="hq" title="A local object lives only in this scene.">?</div></div>
+<div class="sb"><div class="row"><div class="lb">Name</div><div class="fld">Object 1</div></div><div class="row"><div class="lb">Parent</div><div class="fld">Root <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div><div class="row"><div class="lb">Color</div><div style="display:flex;gap:6px;align-items:center"><div style="width:36px;height:20px;border-radius:3px;background:#E8A93A;border:1px solid #91A1B8"></div><span class="mono">#E8A93A</span></div></div><div class="row"><div class="lb">Template</div><div class="fld">No template <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div></div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg> Transform<div style="flex:1"></div><div class="hq" title="Rotation is in radians.">?</div></div>
+<div class="sb"><div class="row"><div class="lb">Position</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px"><div class="ax" style="box-shadow:inset 3px 0 #e06c6c">0.00</div><div class="ax" style="box-shadow:inset 3px 0 #7cc47c">0.00</div><div class="ax" style="box-shadow:inset 3px 0 #6ca6e0">0.00</div></div></div>
+<div class="row"><div class="lb">Rotation</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px"><div class="ax" style="box-shadow:inset 3px 0 #e06c6c">0.00</div><div class="ax" style="box-shadow:inset 3px 0 #7cc47c">0.00</div><div class="ax" style="box-shadow:inset 3px 0 #6ca6e0">0.00</div></div></div>
+<div class="row"><div class="lb">Scale</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px"><div class="ax" style="box-shadow:inset 3px 0 #e06c6c">1.00</div><div class="ax" style="box-shadow:inset 3px 0 #7cc47c">1.00</div><div class="ax" style="box-shadow:inset 3px 0 #6ca6e0">1.00</div></div></div></div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg> Components<div class="bdg bn">0</div><div style="flex:1"></div><div class="btn" style="height:26px;line-height:24px">+ Add</div></div><div class="sb" style="color:var(--t3)">No components yet.</div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cr"/></svg> Model and material</div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cr"/></svg> Advanced</div></div>
+</div>
+<div style="height:26px;background:var(--ph);display:flex;align-items:center;padding:0 8px;color:var(--t3);flex:none">No pending edits</div>
+</div>
+</div>
+</div>
+<div style="height:20px;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bar);color:var(--t2);flex:none"><div class="bdg">Done &middot; 0.2 s</div><span>Scene ready</span><div style="flex:1"></div><span>Renderer configuration applied</span><div class="sep"></div><span>t = 0.00</span><div class="sep"></div><span>Vulkan &middot; llvmpipe</span></div>
+</div></div></div><h2 id="engine">engine</h2><div class="frame" id="s-engine" style=""><div class="ed" style="width:1580px;height:940px;background:var(--bg);display:flex;flex-direction:column;gap:5px;padding:5px;box-sizing:border-box;position:relative"><div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 6px;background:var(--bar);flex:none">
+<div style="display:flex;gap:12px;padding:0 6px"><span>File</span><span>Edit</span><span>Tools</span><span>Windows</span></div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div style="padding:0 12px;height:24px;line-height:24px;color:var(--t2)">Engine</div><div style="padding:0 12px;height:24px;line-height:24px;border-radius:6px;background:var(--sel)">Project</div><div style="padding:0 8px;line-height:24px;color:var(--t2)">+</div></div><div class="sep"></div>
+<div style="font-weight:600;font-size:13px;min-width:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto">ModuleEngine / Neutral scene</div><div class="bdg bw" style="flex:none">Unsaved</div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-play"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-stop"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-redo"/></svg></div></div><div class="sep"></div>
+<div class="btn">Save</div><div style="flex:1;min-width:0"></div><div class="bdg bn" style="flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">Full &middot; sources checked</div>
+</div>
+
+
+<div style="flex:1;display:flex;gap:5px;min-height:0">
+<div class="pane" style="width:360px;flex:none">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Capabilities<div style="flex:1"></div><div class="btn" style="height:26px;line-height:24px">Refresh</div></div>
+<div class="pb" style="padding:6px">
+<div class="fld" style="color:var(--t3);flex:none">Find a system or module</div>
+<div style="display:flex;flex:none"><div class="btn" style="flex:1;text-align:center;background:var(--sel);border-color:var(--sel);border-radius:3px 0 0 3px">Technical 33</div><div class="btn" style="flex:1;text-align:center;border-radius:0">Gameplay 10</div><div class="btn" style="flex:1;text-align:center;border-radius:0 3px 3px 0">Project 8</div></div>
+<div class="sec" style="flex:1;background:transparent;display:flex;flex-direction:column"><div class="sh">Technical systems</div><div class="zb" style="display:flex;flex-direction:column">
+<div class="li sel"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Vulkan renderer<div style="flex:1"></div><span class="mono">renderer</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>ECS tables<div style="flex:1"></div><span class="mono">world</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Interface input<div style="flex:1"></div><span class="mono">contract</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Interface output<div style="flex:1"></div><span class="mono">contract</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Scene extraction<div style="flex:1"></div><span class="mono">contract</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Viewport<div style="flex:1"></div><span class="mono">contract</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Ambient occlusion (SSAO)<div style="flex:1"></div><span class="mono">pass</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Anti-aliasing (FXAA)<div style="flex:1"></div><span class="mono">pass</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Tone mapping<div style="flex:1"></div><span class="mono">pass</span><div class="bdg">in use</div></div>
+<div class="li"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Software 3D<div style="flex:1"></div><span class="mono">renderer</span><div class="bdg bn">available</div></div>
+</div></div>
+</div></div>
+<div class="pane" style="flex:1">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-mod"/></svg>Vulkan renderer<div class="bdg">in use</div><div style="flex:1"></div><span class="mono">render.vulkan &middot; 0.4.0</span></div>
+<div class="pb" style="padding:6px">
+<div style="display:flex;gap:6px;align-items:center;flex:none"><div class="btn btnp">Open render graph</div><div class="btn">Show in Root</div><div style="flex:1"></div><div class="btn" style="color:#F1C477;border-color:#5a4d28">Remove from project&hellip;</div></div>
+<div class="sec"><div class="sh">Summary<div style="flex:1"></div><div class="hq" title="Editable Vulkan graphics and compute passes compiled from HLSL.">?</div></div>
+<div class="sb"><div class="row" style="grid-template-columns:150px 1fr"><div class="lb">Kind</div><div>Renderer</div></div><div class="row" style="grid-template-columns:150px 1fr"><div class="lb">Selected in project</div><div class="bdg" style="justify-self:start">yes</div></div><div class="row" style="grid-template-columns:150px 1fr"><div class="lb">Direct dependents</div><div>none declared</div></div></div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg> Render passes<div class="bdg bn">4</div></div>
+<div style="display:grid;grid-template-columns:1fr 120px 100px;background:transparent">
+<div class="li" style="background:var(--zebra);color:var(--t2);border-bottom:1px solid var(--line)">Pass</div><div class="li" style="background:var(--zebra);color:var(--t2);border-bottom:1px solid var(--line)">Kind</div><div class="li" style="background:var(--zebra);color:var(--t2);border-bottom:1px solid var(--line)">State</div>
+<div class="li">Geometry GPU pass</div><div class="li mono">gpu.forward</div><div class="li"><div class="bdg">on</div></div>
+<div class="li" style="background:var(--zebra)">Ambient occlusion</div><div class="li mono" style="background:var(--zebra)">gpu.ssao</div><div class="li" style="background:var(--zebra)"><div class="bdg">on</div></div>
+<div class="li">Anti-aliasing</div><div class="li mono">gpu.fxaa</div><div class="li"><div class="bdg">on</div></div>
+<div class="li" style="background:var(--zebra)">Tone mapping</div><div class="li mono" style="background:var(--zebra)">gpu.tonemap</div><div class="li" style="background:var(--zebra)"><div class="bdg">on</div></div>
+</div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg> Project choices</div>
+<div class="sb"><div class="row"><div class="lb">Exposure</div><div class="fld" style="width:120px">1.00</div></div><div class="row"><div class="lb">Antialiasing</div><div class="fld" style="width:200px">FXAA <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div><div class="row"><div class="lb">Tone mapping</div><div class="fld" style="width:200px">ACES <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div></div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cr"/></svg> What depends on this<div class="bdg bn">0</div></div></div>
+</div></div>
+</div>
+<div style="height:20px;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bar);color:var(--t2);flex:none"><div class="bdg">Done &middot; 0.2 s</div><span>Scene ready</span><div style="flex:1"></div><span>Renderer configuration applied</span><div class="sep"></div><span>t = 0.00</span><div class="sep"></div><span>Vulkan &middot; llvmpipe</span></div>
+</div></div></div><h2 id="new-project">new-project</h2><div class="frame" id="s-new-project" style=""><div class="ed" style="width:1580px;height:940px;background:var(--bg);display:flex;flex-direction:column;gap:5px;padding:5px;box-sizing:border-box;position:relative"><div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 6px;background:var(--bar);flex:none">
+<div style="display:flex;gap:12px;padding:0 6px"><span>File</span><span>Edit</span><span>Tools</span><span>Windows</span></div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div style="padding:0 12px;height:24px;line-height:24px;color:var(--t2)">Engine</div><div style="padding:0 12px;height:24px;line-height:24px;border-radius:6px;background:var(--sel)">Project</div><div style="padding:0 8px;line-height:24px;color:var(--t2)">+</div></div><div class="sep"></div>
+<div style="font-weight:600;font-size:13px;min-width:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto">ModuleEngine / Neutral scene</div><div class="bdg bw" style="flex:none">Unsaved</div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-play"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-stop"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-redo"/></svg></div></div><div class="sep"></div>
+<div class="btn">Save</div><div style="flex:1;min-width:0"></div><div class="bdg bn" style="flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">Full &middot; sources checked</div>
+</div>
+
+
+<div style="flex:1;background:var(--dim);display:flex;align-items:center;justify-content:center">
+<div class="dlg" style="width:380px">
+<div class="dt">New project</div>
+<div style="padding:12px;display:flex;flex-direction:column;gap:8px">
+<div class="row" style="grid-template-columns:84px 1fr"><div class="lb">Name</div><div class="fld" style="height:26px;line-height:24px">My game</div></div>
+<div class="row" style="grid-template-columns:84px 1fr"><div class="lb">Template</div><div class="fld" style="height:26px;line-height:24px">Neutral <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div>
+<div class="row" style="grid-template-columns:84px 1fr"><div class="lb">First scene</div><div class="fld" style="height:26px;line-height:24px">Empty scene <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div>
+</div>
+<div class="df"><div class="btn">Cancel</div><div class="btn btnp">Create</div></div>
+</div></div>
+<div style="height:20px;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bar);color:var(--t2);flex:none"><div class="bdg">Done &middot; 0.2 s</div><span>Scene ready</span><div style="flex:1"></div><span>Renderer configuration applied</span><div class="sep"></div><span>t = 0.00</span><div class="sep"></div><span>Vulkan &middot; llvmpipe</span></div>
+</div></div></div><h2 id="unsaved">unsaved</h2><div class="frame" id="s-unsaved" style=""><div class="ed" style="width:1580px;height:940px;background:var(--bg);display:flex;flex-direction:column;gap:5px;padding:5px;box-sizing:border-box;position:relative"><div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 6px;background:var(--bar);flex:none">
+<div style="display:flex;gap:12px;padding:0 6px"><span>File</span><span>Edit</span><span>Tools</span><span>Windows</span></div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div style="padding:0 12px;height:24px;line-height:24px;color:var(--t2)">Engine</div><div style="padding:0 12px;height:24px;line-height:24px;border-radius:6px;background:var(--sel)">Project</div><div style="padding:0 8px;line-height:24px;color:var(--t2)">+</div></div><div class="sep"></div>
+<div style="font-weight:600;font-size:13px;min-width:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto">ModuleEngine / Neutral scene</div><div class="bdg bw" style="flex:none">Unsaved</div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-play"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-stop"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-redo"/></svg></div></div><div class="sep"></div>
+<div class="btn">Save</div><div style="flex:1;min-width:0"></div><div class="bdg bn" style="flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">Full &middot; sources checked</div>
+</div>
+
+
+<div style="flex:1;background:var(--dim);display:flex;align-items:center;justify-content:center">
+<div class="dlg" style="width:380px">
+<div class="dt">Save before exporting?</div>
+<div style="padding:12px;font-size:13px;line-height:18px">Exporting the Windows Player uses the saved project. &ldquo;Neutral scene&rdquo; has unsaved changes.</div>
+<div class="df"><div class="btn">Cancel</div><div class="btn btnp">Save and export</div></div>
+</div></div>
+<div style="height:20px;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bar);color:var(--t2);flex:none"><div class="bdg">Done &middot; 0.2 s</div><span>Scene ready</span><div style="flex:1"></div><span>Renderer configuration applied</span><div class="sep"></div><span>t = 0.00</span><div class="sep"></div><span>Vulkan &middot; llvmpipe</span></div>
+</div></div></div><h2 id="render-graph">render-graph</h2><div class="frame" id="s-render-graph" style=""><div class="ed" style="width:1580px;height:940px;background:var(--bg);display:flex;flex-direction:column;gap:5px;padding:5px;box-sizing:border-box;position:relative"><div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 6px;background:var(--bar);flex:none">
+<div style="display:flex;gap:12px;padding:0 6px"><span>File</span><span>Edit</span><span>Tools</span><span>Windows</span></div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div style="padding:0 12px;height:24px;line-height:24px;color:var(--t2)">Engine</div><div style="padding:0 12px;height:24px;line-height:24px;border-radius:6px;background:var(--sel)">Project</div><div style="padding:0 8px;line-height:24px;color:var(--t2)">+</div></div><div class="sep"></div>
+<div style="font-weight:600;font-size:13px;min-width:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto">ModuleEngine / Neutral scene</div><div class="bdg bw" style="flex:none">Unsaved</div><div class="sep"></div>
+<div style="display:flex;gap:2px"><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-play"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-stop"/></svg></div><div class="ib btnd"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-redo"/></svg></div></div><div class="sep"></div>
+<div class="btn">Save</div><div style="flex:1;min-width:0"></div><div class="bdg bn" style="flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">Full &middot; sources checked</div>
+</div>
+
+
+<div style="flex:1;display:flex;gap:5px;min-height:0">
+<div class="pane" style="flex:1">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Module Blueprint<div class="sep"></div><div class="bdg bn">Vulkan renderer</div><span style="color:var(--t3)">/</span><div class="bdg bn">internal graph</div><div style="flex:1"></div><span style="color:var(--t2)">100%</span><div class="sep"></div><div class="btn" style="height:26px;line-height:24px">Frame all</div><div class="hq" title="Wheel: zoom. Drag: pan. Right-click: actions. F: frame.">?</div></div>
+<div style="flex:1;position:relative;overflow:hidden;background:#141516;background-image:radial-gradient(#2e3035 1px,transparent 1px);background-size:20px 20px">
+<div style="position:absolute;left:210px;top:140px;width:40px;height:2px;background:var(--acc)"></div>
+<div style="position:absolute;left:460px;top:178px;width:40px;height:2px;background:#E8A93A"></div>
+<div style="position:absolute;left:700px;top:178px;width:40px;height:2px;background:#E8A93A"></div>
+<div style="position:absolute;left:940px;top:178px;width:40px;height:2px;background:#E8A93A"></div>
+<div style="position:absolute;left:30px;top:100px;width:180px;background:var(--pane);border:1px solid var(--btnb);border-radius:4px;overflow:hidden"><div style="height:24px;background:#1f5a52;padding:0 8px;line-height:24px;font-weight:600;font-size:13px">Scene input</div><div style="padding:6px 8px;display:flex;flex-direction:column;gap:4px"><div class="mono">interface.input</div><div style="text-align:right">scene &#9679;</div></div></div>
+<div style="position:absolute;left:250px;top:100px;width:210px;background:var(--pane);border:1px solid var(--acc);border-radius:4px;overflow:hidden"><div style="height:24px;background:#6d5018;padding:0 8px;line-height:24px;font-weight:600;font-size:13px">Geometry pass</div><div style="padding:6px 8px;display:flex;flex-direction:column;gap:4px"><div class="mono">gpu.forward</div><div>&#9679; scene</div><div style="text-align:right">color &#9679;</div><div style="text-align:right">normals &#9679;</div><div style="text-align:right">depth &#9679;</div></div></div>
+<div style="position:absolute;left:500px;top:100px;width:200px;background:var(--pane);border:1px solid var(--btnb);border-radius:4px;overflow:hidden"><div style="height:24px;background:#6d5018;padding:0 8px;line-height:24px;font-weight:600;font-size:13px">Ambient occlusion</div><div style="padding:6px 8px;display:flex;flex-direction:column;gap:4px"><div class="mono">gpu.ssao</div><div>&#9679; color</div><div style="text-align:right">color &#9679;</div></div></div>
+<div style="position:absolute;left:740px;top:100px;width:200px;background:var(--pane);border:1px solid var(--btnb);border-radius:4px;overflow:hidden"><div style="height:24px;background:#6d5018;padding:0 8px;line-height:24px;font-weight:600;font-size:13px">Anti-aliasing</div><div style="padding:6px 8px;display:flex;flex-direction:column;gap:4px"><div class="mono">gpu.fxaa</div><div>&#9679; color</div><div style="text-align:right">color &#9679;</div></div></div>
+<div style="position:absolute;left:980px;top:100px;width:200px;background:var(--pane);border:1px solid var(--btnb);border-radius:4px;overflow:hidden"><div style="height:24px;background:#1f5a52;padding:0 8px;line-height:24px;font-weight:600;font-size:13px">Tone mapping</div><div style="padding:6px 8px;display:flex;flex-direction:column;gap:4px"><div class="mono">gpu.tonemap</div><div>&#9679; color</div></div></div>
+</div></div>
+<div class="pane" style="width:300px;flex:none">
+<div class="ph"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-cmp"/></svg>Selected node</div>
+<div class="pb" style="padding:6px">
+<div class="sec"><div class="sh">Geometry pass</div><div class="sb"><div class="row"><div class="lb">Module</div><div class="mono">gpu.forward</div></div><div class="row"><div class="lb">Stage</div><div class="fld">Forward <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div><div class="row"><div class="lb">Enabled</div><div class="bdg" style="justify-self:start">on</div></div></div></div>
+<div class="sec"><div class="sh">Ports<div class="bdg bn">5</div></div><div class="zb" style="display:flex;flex-direction:column"><div class="li"><span style="color:var(--acc)">&#9679;</span>scene<div style="flex:1"></div><span class="mono">in</span></div><div class="li"><span style="color:#E8A93A">&#9679;</span>color<div style="flex:1"></div><span class="mono">out</span></div><div class="li"><span style="color:#6ca6e0">&#9679;</span>normals<div style="flex:1"></div><span class="mono">out</span></div><div class="li"><span style="color:#ccc">&#9679;</span>depth<div style="flex:1"></div><span class="mono">out</span></div></div></div>
+</div></div>
+</div>
+<div style="height:20px;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bar);color:var(--t2);flex:none"><div class="bdg">Done &middot; 0.2 s</div><span>Scene ready</span><div style="flex:1"></div><span>Renderer configuration applied</span><div class="sep"></div><span>t = 0.00</span><div class="sep"></div><span>Vulkan &middot; llvmpipe</span></div>
+</div></div></div><h2 id="small-window-150">small-window-150</h2><div class="frame" id="s-small-window-150" style="position:relative;width:1100px;height:700px;overflow:hidden;background:#000">
+<div style="position:absolute;left:0;top:0;width:1100px;height:700px;overflow:hidden;background:var(--bg)">
+<div class="ed" style="width:733px;height:467px;transform-origin:0 0;transform:scale(1.5);display:flex;flex-direction:column;gap:5px;padding:5px;box-sizing:border-box;background:var(--bg)">
+<div style="height:28px;display:flex;align-items:center;background:var(--bar);flex:none"><div style="padding:0 10px"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-menu"/></svg> Menu</div><div class="sep"></div><div style="padding:0 12px;color:var(--t2)">Engine</div><div style="padding:0 12px;height:22px;line-height:22px;border-bottom:2px solid var(--acc);background:var(--ph)">Project</div></div>
+<div style="height:30px;display:flex;align-items:center;gap:6px;padding:0 6px;background:var(--bar);flex:none"><div style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600">Neutral scene</div><div class="bdg bw">Unsaved</div><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-play"/></svg></div><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-stop"/></svg></div><div class="ib"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-dh"/></svg></div></div>
+<div class="pane" style="flex:1">
+<div style="height:26px;display:flex;background:var(--ph);flex:none"><div style="padding:0 10px;line-height:26px;color:var(--t2)">Scene</div><div style="padding:0 10px;line-height:26px;color:var(--t2)">Hierarchy</div><div style="padding:0 10px;line-height:24px;border-bottom:2px solid var(--acc);background:var(--pane);font-weight:600">Inspector</div><div style="padding:0 10px;line-height:26px;color:var(--t2)">Assets</div><div style="padding:0 10px;line-height:26px;color:var(--t2)">Settings</div></div>
+<div class="pb" style="padding:6px">
+<div class="sec"><div class="sh"><svg class="si" width="14" height="14" viewBox="0 0 16 16"><use href="#i-obj"/></svg>Object</div><div class="sb"><div class="row" style="grid-template-columns:70px 1fr"><div class="lb">Name</div><div class="fld">Object 1</div></div><div class="row" style="grid-template-columns:70px 1fr"><div class="lb">Parent</div><div class="fld">Root <span style="float:right"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg></span></div></div></div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cd"/></svg> Transform</div><div class="sb"><div class="row" style="grid-template-columns:70px 1fr"><div class="lb">Position</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px"><div class="ax" style="box-shadow:inset 3px 0 #e06c6c">0.00</div><div class="ax" style="box-shadow:inset 3px 0 #7cc47c">0.00</div><div class="ax" style="box-shadow:inset 3px 0 #6ca6e0">0.00</div></div></div></div></div>
+<div class="sec"><div class="sh"><svg class="si" width="12" height="12" viewBox="0 0 16 16"><use href="#i-cr"/></svg> More properties</div></div>
+</div></div>
+<div style="height:20px;display:flex;align-items:center;padding:0 6px;background:var(--bar);color:var(--t2);flex:none">Scene ready &middot; Vulkan</div>
+</div></div>
+</div>
+</body></html>

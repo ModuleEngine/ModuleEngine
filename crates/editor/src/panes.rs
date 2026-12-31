@@ -125,6 +125,12 @@ pub struct PaneMemory {
     pub module_search: String,
 }
 impl PaneMemory {
+    pub(super) fn restored(snapshot: PaneSnapshot, document: &GraphDocument) -> Self {
+        let mut memory = Self::new(snapshot, document);
+        memory.graph_canvas.preserve_camera();
+        memory.code_canvas.preserve_camera();
+        memory
+    }
     pub fn new(snapshot: PaneSnapshot, document: &GraphDocument) -> Self {
         let mut graph_canvas = CanvasState::new("module-graph");
         graph_canvas.pan = Vec2::from(snapshot.graph_pan);
@@ -338,7 +344,7 @@ pub fn load(
         .panes
         .into_iter()
         .filter(|(id, _)| active.contains_key(id))
-        .map(|(id, s)| (id, PaneMemory::new(s, document)))
+        .map(|(id, s)| (id, PaneMemory::restored(s, document)))
         .collect();
     Ok((saved.layout, panes))
 }
@@ -1161,6 +1167,8 @@ impl Editor {
                 );
             },
         );
+        // Mask after all pane drawing so direct GPU images cannot square off the island.
+        super::ui_kit::island_corner_masks(ui.painter(), area.area_rect);
         self.finish_tab_change(previous_tab);
         if self.tab != previous_tab {
             let editor = match self.tab {
@@ -1237,42 +1245,38 @@ impl Editor {
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(21, 27, 39))
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
+                    .fill(super::editor_ui::FRAME)
+                    .inner_margin(egui::Margin::symmetric(
+                        super::editor_ui::TOP_ROW_PADDING_X,
+                        0,
+                    )),
             )
             .show(ui, |ui| self.draw_workflow_toolbar(ui));
+        let activities = self.preparation_activities();
+        let runtime_status = self
+            .runtime
+            .as_ref()
+            .map(|runtime| format!("t={:.2} · {}", self.time, runtime.backend_name()));
         egui::Panel::bottom("work-status")
             .resizable(false)
             .frame(super::editor_ui::status_frame())
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 16.;
                 super::editor_ui::compact_spacing(ui);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&self.status).size(12.0));
-                    if let Some(runtime) = &self.runtime {
-                        ui.label(format!("t={:.2} · {}", self.time, runtime.backend_name()));
-                    }
-                });
+                super::ui_kit::status_row(
+                    ui,
+                    &self.status,
+                    runtime_status.as_deref(),
+                    !activities.is_empty(),
+                    |ui| {
+                        crate::activity::draw_activity(ui, &activities);
+                    },
+                );
             });
-        let activities = self.preparation_activities();
-        if !activities.is_empty() {
-            egui::Panel::bottom("preparation-status")
-                .resizable(false)
-                .frame(super::editor_ui::status_frame())
-                .show(ui, |ui| {
-                    ui.spacing_mut().interact_size.y = 16.;
-                    super::editor_ui::compact_spacing(ui);
-                    crate::activity::draw_activity(ui, &activities);
-                });
-        }
         let available = self.available_editors();
         self.game_workbench.begin_ui_frame();
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(12, 17, 24))
-                    .inner_margin(0),
-            )
+            .frame(super::ui_kit::island_host_frame())
             .show(ui, |ui| {
                 if self.workflow.blocks_document_edits() {
                     ui.disable();
@@ -1463,46 +1467,6 @@ impl Editor {
                 self.project_panes.insert(id, memory);
             }
         }
-    }
-    fn module_graph_area(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.available_rect_before_wrap();
-        if rect.width() < 700. {
-            let key = ui.make_persistent_id("compact-node-inspector");
-            let mut detail = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut detail, false, "Graph");
-                ui.selectable_value(&mut detail, true, "Selected node");
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(key, detail));
-            if detail {
-                egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
-            } else {
-                self.graph_panel(ui);
-            }
-            return;
-        }
-        let side = (rect.width() * 0.28).clamp(240., 360.);
-        let graph = egui::Rect::from_min_max(
-            rect.min,
-            egui::pos2(rect.right() - side - 16., rect.bottom()),
-        );
-        let inspector =
-            egui::Rect::from_min_max(egui::pos2(graph.right() + 16., rect.top()), rect.max);
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .id_salt("module-canvas")
-                .max_rect(graph),
-            |ui| self.graph_panel(ui),
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .id_salt("module-inspector")
-                .max_rect(inspector),
-            |ui| {
-                ui.set_clip_rect(inspector);
-                egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
-            },
-        );
     }
     fn rust_area(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
@@ -2224,7 +2188,7 @@ mod tests {
         use super::super::editor_workflow::Command;
         for command in [
             Command::Open,
-            Command::NewTemplate(crate::workspace_files::ProjectTemplate::G1),
+            Command::NewEmpty,
             Command::Quit,
             Command::Check,
             Command::ExportPlayer,

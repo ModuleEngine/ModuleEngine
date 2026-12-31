@@ -10,7 +10,7 @@ Engine Overview реализует пункты 2.1–2.5
 
 ## Как открыть обзор
 
-При доступном Full-редактировании Engine выберите **Windows → Composition → Engine Overview**
+При доступном Full-редактировании Engine выберите **Windows → Engine → Engine Overview**
 или **Engine Overview** в выборе типа области. Новая раскладка Engine начинается
 с этого окна. Сохранённые личные раскладки сохраняют области, их типы и навигацию
 по графам. Стандартная раскладка Project остаётся Scene/Hierarchy/Inspector/Assets.
