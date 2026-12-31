@@ -706,7 +706,9 @@ def requirements_page(group,lang):
     nav=f'[English]({counterpart if lang=="ru" else name}) | [Русский]({name if lang=="ru" else counterpart}) | '+('[Реестр](editor-ui-catalog.md)' if lang=='ru' else '[Catalogue](editor-ui-catalog.md)')
     intro=('Полный смысл EN/RU берётся из одного двуязычного реестра. Все картинки — предлагаемый дизайн, не снимки работающего редактора. UI на макетах английский согласно языковому контракту. Восемь категорий состояний приведены для каждого элемента; N/A объяснено. Наличие нынешнего интерфейса не означает, что предложенная вёрстка реализована.' if lang=='ru' else
            'Complete EN/RU meaning comes from one bilingual catalogue. All pictures are design proposals, not running-editor captures. Mockup UI is English under the language contract. Eight state categories are specified per surface, including explained N/A. An existing surface does not mean its proposed layout is implemented.')
-    out=[f'# {title}',nav,intro]
+    islands_note=('> **Визуальные числа и цвета заменены.** Внешний вид, плотность, цвета и размеры из этого документа заменены [дизайном Islands Dark](editor-ui-islands.md) (см. [что заменено](editor-ui-islands.md#superseded)). Поведенческие правила здесь остаются в силе.' if lang=='ru' else
+                  '> **Visual numbers and colours superseded.** The look, density, colours and sizes in this document are replaced by [Islands Dark design](editor-ui-islands.md) (see [what is superseded](editor-ui-islands.md#superseded)). Behavioural rules here stay valid.')
+    out=[f'# {title}',nav,islands_note,intro]
     for e in DATA['entries']:
         if group_for(e)!=group:continue
         id=e['id']; anchor=id.lower()

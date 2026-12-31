@@ -299,9 +299,14 @@ impl Editor {
         let mut packaged =
             post_effect_packages::bound_source(&self.document.root, &self.current_shader);
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Custom / HLSL");
+            ui.heading("HLSL");
             egui::ComboBox::from_id_salt("shader-choice")
-                .selected_text(&self.current_shader)
+                .selected_text(if self.current_shader.is_empty() {
+                    "No shader selected"
+                } else {
+                    &self.current_shader
+                })
+                .wrap_mode(egui::TextWrapMode::Truncate)
                 .show_ui(ui, |ui| {
                     for key in self.document.shader_sources.keys() {
                         ui.selectable_value(&mut self.current_shader, key.clone(), key);
@@ -325,6 +330,7 @@ impl Editor {
             }
             let consumers = shader_consumers(&self.document.root, &self.current_shader);
             ui.add_enabled_ui(!consumers.is_empty(), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 ui.menu_button("Used by", |ui| {
                     for (path, label) in &consumers {
                         if ui.button(label).clicked() {
@@ -353,7 +359,10 @@ impl Editor {
                 });
         }
         let Some(source) = self.document.shader_sources.get_mut(&self.current_shader) else {
-            ui.label("Expand Vulkan renderer and add Custom HLSL, or replace the selected built-in pass with Custom.");
+            ui.label("No shader sources in this project.");
+            if ui.button("Open module graph").clicked() {
+                self.reveal_editor(EditorType::ModuleGraph);
+            }
             return;
         };
         if ui

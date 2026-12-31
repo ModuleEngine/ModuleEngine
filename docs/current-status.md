@@ -6,6 +6,17 @@
 
 The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
 
+The native Editor implements [Islands Dark steps 1–7](editor-ui-islands.md#steps).
+It uses a shared palette and drawing primitives in `ui_kit/`, a single top bar
+and a 20 pt collapsed status bar. Operation errors remain expandable and
+commands retain their availability checks. The four main panels, graph,
+Inspector and project dialogs share these controls. New Project suggests the
+name from the selected first scene until the first manual edit. Small windows expose all
+saved areas as tabs and preserve the original panel layout when expanded.
+The body font stays at 14 pt. The stage key is `islands-editor-01`.
+[Visual acceptance](editor-ui-islands.md#acceptance) and the full Windows and
+Linux stage checks are separate from PR checks.
+
 Native Garden checks its application entry against the same `player.json`
 inventory that Player uses to validate the project. Each launch checks the
 installed package again.

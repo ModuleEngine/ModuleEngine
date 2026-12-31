@@ -53,8 +53,8 @@
         "ru": "Понять технический состав этого проекта и перейти к настоящим настройкам."
       },
       "entry": {
-        "en": "Engine preset; Windows → Engine Overview; opening reuses a matching area.",
-        "ru": "Раскладка Engine; Windows → Engine Overview; открытие использует подходящую область."
+        "en": "Engine preset; Windows → Engine → Engine Overview; opening reuses a matching area.",
+        "ru": "Раскладка Engine; Windows → Engine → Engine Overview; открытие использует подходящую область."
       },
       "rights": {
         "en": "Current tool requires Engine authoring/source availability; a retained unavailable area shows a reason, not unlocked Team access.",
@@ -176,8 +176,8 @@
         "ru": "Просматривать и менять корневой процесс модулей, не путая его с GPU-проходами или игровым расписанием."
       },
       "entry": {
-        "en": "Windows → Module Blueprint; Overview opens the actual selected root scope.",
-        "ru": "Windows → Module Blueprint; Overview открывает настоящий выбранный корневой граф."
+        "en": "Windows → Engine → Module Blueprint; Overview opens the actual selected root scope.",
+        "ru": "Windows → Engine → Module Blueprint; Overview открывает настоящий выбранный корневой граф."
       },
       "rights": {
         "en": "Full with matching complete sources; existing source and candidate validation remain authoritative.",
@@ -293,8 +293,8 @@
         "ru": "Найти совместимую ноду для явно указанного графа назначения."
       },
       "entry": {
-        "en": "Windows → Module Library; Add Node and RMB use the same scope-aware catalogue.",
-        "ru": "Windows → Module Library; Add Node и ПКМ используют тот же каталог по области."
+        "en": "Windows → Engine → Module Library; Add Node and RMB use the same scope-aware catalogue.",
+        "ru": "Windows → Engine → Module Library; Add Node и ПКМ используют тот же каталог по области."
       },
       "rights": {
         "en": "Real graph scope, installed descriptors and Full/Team/source rules; no global bypass list.",
@@ -401,8 +401,8 @@
         "ru": "Определить, какие именно параметры и готовые варианты может менять игровой проект."
       },
       "entry": {
-        "en": "Overview configuration route or Windows → Engine Exposure.",
-        "ru": "Переход настройки из Overview или Windows → Engine Exposure."
+        "en": "Overview configuration route or Windows → Engine → Engine Exposure.",
+        "ru": "Переход настройки из Overview или Windows → Engine → Engine Exposure."
       },
       "rights": {
         "en": "Full and complete matching sources only; Project cannot add architecture or widen its own exposure.",
@@ -1384,8 +1384,8 @@
         "ru": "Редактировать этапы исполнения, ресурсы и зависимости игровых систем."
       },
       "entry": {
-        "en": "Windows → Gameplay Systems; Overview opens a real system node when available.",
-        "ru": "Windows → Gameplay Systems; Overview открывает настоящую ноду системы, если доступна."
+        "en": "Windows → Engine → Gameplay Systems; Overview opens a real system node when available.",
+        "ru": "Windows → Engine → Gameplay Systems; Overview открывает настоящую ноду системы, если доступна."
       },
       "rights": {
         "en": "Current Engine-authoring gate and frozen Team schedule apply even to gameplay-owned systems; Stop Play before schedule Apply.",
@@ -4551,8 +4551,8 @@
           "ru": "Назвать ожидающее действие/проект и неразрешённые JSON/расписание/инструментальные черновики."
         },
         {
-          "en": "Save and continue is unavailable until tool drafts are applied/discarded. Hidden/inactive tool drafts support explicit Discard.",
-          "ru": "Save and continue недоступно до Apply/Discard; скрытые/неактивные черновики можно явно удалить."
+          "en": "Check uses Save and check. Export uses Save and export. Other transitions use Save and continue. Apply or discard tool drafts to enable saving. Hidden or inactive tools also offer Discard.",
+          "ru": "При проверке кнопка называется Save and check, при экспорте — Save and export, в остальных случаях — Save and continue. Для сохранения примените или отмените черновики инструментов. У скрытых и неактивных инструментов также доступна команда Discard."
         },
         {
           "en": "Use saved version is for Check/export, Don’t save for eligible transitions; neither appears as an asset-transaction escape hatch.",
@@ -4560,6 +4560,8 @@
         }
       ],
       "actions": [
+        "Save and check",
+        "Save and export",
         "Save and continue",
         "Use saved version / Don’t save when permitted",
         "Cancel",

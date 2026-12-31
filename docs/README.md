@@ -97,6 +97,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 - [Reference for windows and dialogs](editor-ui-catalog.md)
 - [Layouts for composition, Inspector and Assets](editor-ui-hierarchy.md)
 - [Design research and open interface choices](editor-ui-design.md)
+- [Islands Dark design: colours, shapes, screens, implementation order](editor-ui-islands.md)
 - [Geometry, input and design tokens](editor-ui-spec.md)
 - [UI design and review workflows](editor-ui-skills.md)
 - [Plan for clearer editor workflows](editor-clarity-plan.md)

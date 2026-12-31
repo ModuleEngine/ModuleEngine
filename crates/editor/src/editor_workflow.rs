@@ -24,6 +24,12 @@ pub(crate) mod material_verification;
 #[cfg(feature = "verification")]
 #[path = "material_draft_capture.rs"]
 mod material_draft_capture;
+#[path = "dialogs/new_project.rs"]
+mod new_project_dialog;
+#[path = "dialogs/report.rs"]
+mod report_dialog;
+#[path = "dialogs/unsaved.rs"]
+mod unsaved_dialog;
 
 #[cfg(feature = "verification")]
 #[path = "v050_capture.rs"]
@@ -32,7 +38,6 @@ mod v050_capture;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     NewEmpty,
-    NewTemplate(workspace_files::ProjectTemplate),
     UpdateEngineContracts,
     Open,
     Save,
@@ -136,6 +141,8 @@ pub struct Workflow {
     allow_close: bool,
     new_uses_saved: bool,
     new_engine_choice: crate::engine_profiles::EngineChoice,
+    new_project_dialog: Option<new_project_dialog::NewProjectDialog>,
+    new_project_name: Option<String>,
     report: String,
     show_report: bool,
     pub(super) command_targets: BTreeMap<String, egui::Rect>,
@@ -193,6 +200,8 @@ impl Workflow {
             allow_close: false,
             new_uses_saved: false,
             new_engine_choice: Default::default(),
+            new_project_dialog: None,
+            new_project_name: None,
             report: String::new(),
             show_report: false,
             command_targets: BTreeMap::new(),
@@ -238,6 +247,7 @@ impl Workflow {
     }
     pub fn blocks_document_edits(&self) -> bool {
         self.job.is_some()
+            || self.new_project_dialog.is_some()
             || self.guard.is_some()
             || self.show_report
             || self.workspace_dialog.is_some()
@@ -470,7 +480,13 @@ impl Editor {
                     self.report_error(self.status.clone());
                 }
             }
-            Action::New(empty) => self.start_dialog(DialogPurpose::New(empty), ctx),
+            Action::New(template) => {
+                self.workflow.new_project_name = None;
+                self.workflow.new_project_dialog = Some(new_project_dialog::NewProjectDialog::new(
+                    template,
+                    self.workflow.new_engine_choice,
+                ));
+            }
             Action::Quit => {
                 self.workflow.allow_close = true;
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -544,6 +560,7 @@ impl Editor {
     ) {
         let Some(path) = path else {
             self.workflow.new_uses_saved = false;
+            self.workflow.new_project_name = None;
             self.status =
                 "Operation canceled; the current project and its edits remain open".into();
             return;
@@ -610,6 +627,7 @@ impl Editor {
                 };
                 self.workflow.new_uses_saved = false;
                 let engine_choice = self.workflow.new_engine_choice;
+                let project_name = self.workflow.new_project_name.take();
                 self.spawn_job("Preparing project and copying assets…", ctx, move || {
                     let saved = match purpose {
                         DialogPurpose::SaveAs => {
@@ -624,14 +642,28 @@ impl Editor {
                                 workspace_files::save_as(&source, &path, &document, &distribution)?
                             }
                         }
-                        DialogPurpose::New(template) => workspace_files::new_project_with_choice(
-                            &source,
-                            &path,
-                            &document,
-                            &distribution,
-                            template,
-                            engine_choice,
-                        )?,
+                        DialogPurpose::New(template) => {
+                            if let Some(name) = project_name {
+                                workspace_files::new_project_named_with_choice(
+                                    &source,
+                                    &path,
+                                    &document,
+                                    &distribution,
+                                    template,
+                                    engine_choice,
+                                    &name,
+                                )?
+                            } else {
+                                workspace_files::new_project_with_choice(
+                                    &source,
+                                    &path,
+                                    &document,
+                                    &distribution,
+                                    template,
+                                    engine_choice,
+                                )?
+                            }
+                        }
                         _ => unreachable!(),
                     };
                     Ok(Outcome::Saved(Box::new(saved)))
@@ -1365,9 +1397,6 @@ impl Editor {
             Command::ExportSource | Command::ExportTeam | Command::UpdateEngineContracts => {
                 self.can_author_engine()
             }
-            Command::NewTemplate(template) => {
-                template.installed() && (self.document.game.is_some() || self.can_author_engine())
-            }
             Command::NewEmpty => self.document.game.is_some() || self.can_author_engine(),
             Command::ExportPlayer => self.document.game.is_some(),
             Command::Undo => self.history_dirty || self.history.can_undo(),
@@ -1413,7 +1442,6 @@ impl Editor {
             Command::NewEmpty => {
                 self.request_action(Action::New(workspace_files::ProjectTemplate::Empty), ctx)
             }
-            Command::NewTemplate(template) => self.request_action(Action::New(template), ctx),
             Command::UpdateEngineContracts => {
                 let backend = self
                     .distribution
@@ -1501,262 +1529,314 @@ impl Editor {
     pub(super) fn draw_workflow_toolbar(&mut self, ui: &mut egui::Ui) {
         // Shell density is local: inspectors and dialogs keep their form spacing.
         super::editor_ui::compact_spacing(ui);
-        // The explicit separator owns the vertical gap between shell rows.
+        // One row when it fits; wrapping retains every existing command.
         ui.spacing_mut().item_spacing.y = 0.;
+        self.workflow.menu_rects.clear();
+        let compact_shell = ui.available_width() < editor_ui::COMPACT_HOST_WIDTH;
         let mut commands = vec![];
         let mut recent = None;
         let mut window = None;
-        egui::MenuBar::new().ui(ui, |ui| {
-            let menu = ui.menu_button("File", |ui| {
-                ui.menu_button("New Project", |ui| {
-                    use crate::engine_profiles::{EngineChoice, ProfileKind};
-                    let selected =
-                        module_engine_project::EngineProfile::from_document(&self.document)
-                            .ok()
-                            .map(|p| p.identity.id)
-                            .unwrap_or_else(|| "unresolved".into());
-                    ui.label(format!("Configuration for New: {selected}"));
-                    ui.add_enabled_ui(!self.workflow.blocks_document_edits(), |ui| {
-                        ui.radio_value(
-                            &mut self.workflow.new_engine_choice,
-                            EngineChoice::InheritCurrent,
-                            "Use current configuration",
-                        );
-                        ui.add_enabled_ui(self.can_author_engine(), |ui| {
-                            for kind in ProfileKind::installed() {
-                                ui.radio_value(
-                                    &mut self.workflow.new_engine_choice,
-                                    EngineChoice::Selected(kind),
-                                    format!("Use {} configuration", kind.label()),
-                                );
-                            }
-                        });
-                    });
-                    ui.separator();
-                    if self.menu_item(ui, Command::NewEmpty, "Empty scene", "Ctrl+N") {
-                        commands.push(Command::NewEmpty);
-                    }
-                    for template in module_engine_editor_composition::authoring().templates() {
-                        let command =
-                            Command::NewTemplate(workspace_files::ProjectTemplate(template.id));
-                        if self.menu_item(ui, command, template.menu_label, "") {
-                            commands.push(command);
-                        }
-                    }
-                });
-                if self.menu_item(ui, Command::Open, "Open Project…", "Ctrl+O") {
-                    commands.push(Command::Open);
-                }
-                ui.menu_button("Recent Projects", |ui| {
-                    if self.workflow.recent.paths.is_empty() {
-                        ui.label("No recent projects");
-                    }
-                    for path in &self.workflow.recent.paths {
-                        let label = format!(
-                            "{} / {}",
-                            path.parent()
-                                .and_then(Path::file_name)
-                                .unwrap_or_default()
-                                .to_string_lossy(),
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        );
-                        if ui
-                            .add_enabled(
-                                !self.workflow.blocks_document_edits(),
-                                egui::Button::new(label),
-                            )
-                            .on_hover_text(path.display().to_string())
-                            .clicked()
-                        {
-                            recent = Some(path.clone());
-                            ui.close();
-                        }
-                    }
-                });
-                ui.separator();
-                for (command, label, shortcut) in [
-                    (Command::Save, "Save Project", "Ctrl+S"),
-                    (Command::SaveAs, "Save As…", "Ctrl+Shift+S"),
-                    (Command::Import, "Import Asset…", ""),
-                ] {
-                    if self.menu_item(ui, command, label, shortcut) {
-                        commands.push(command);
-                    }
-                }
-                self.scene_file_menu(ui);
-                ui.menu_button("Export", |ui| {
-                    for (command, label) in [
-                        (Command::ExportPlayer, "Windows Player…"),
-                        (Command::ExportTeam, "Team editor…"),
-                        (Command::ExportSource, "Full source project…"),
-                    ] {
-                        if self.menu_item(ui, command, label, "") {
-                            commands.push(command);
-                        }
-                    }
-                });
-                ui.separator();
-                if self.menu_item(ui, Command::Quit, "Exit", "") {
-                    commands.push(Command::Quit);
-                }
-            });
-            self.workflow
-                .menu_rects
-                .insert("File".into(), menu.response.rect);
-            let menu = ui.menu_button("Edit", |ui| {
-                for (command, label, shortcut) in [
-                    (Command::Undo, "Undo", "Ctrl+Z"),
-                    (Command::Redo, "Redo", "Ctrl+Y / Ctrl+Shift+Z"),
-                    (Command::History, "History / Merge", ""),
-                    (Command::ProjectSettings, "Project Settings", ""),
-                ] {
-                    if self.menu_item(ui, command, label, shortcut) {
-                        commands.push(command);
-                    }
-                }
-            });
-            self.workflow
-                .menu_rects
-                .insert("Edit".into(), menu.response.rect);
-            let menu = ui.menu_button("Tools", |ui| {
-                for (command, label) in [
-                    (
-                        Command::PlayPause,
-                        if self.playing {
-                            "Pause Game"
-                        } else {
-                            "Play Game"
-                        },
-                    ),
-                    (Command::Stop, "Stop Game"),
-                    (Command::Restart, "Restart Game"),
-                ] {
-                    if self.menu_item(ui, command, label, "") {
-                        commands.push(command);
-                    }
-                }
-                ui.separator();
-                for (command, label) in [
-                    (Command::Check, "Check Project"),
-                    (
-                        Command::UpdateEngineContracts,
-                        "Publish Engine profile / update contracts",
-                    ),
-                    (Command::ExportPlayer, "Build Windows Player…"),
-                    (Command::Diagnostics, "Diagnostics"),
-                ] {
-                    if self.menu_item(ui, command, label, "") {
-                        commands.push(command);
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        !self.workflow.report.is_empty(),
-                        egui::Button::new("Last operation report"),
-                    )
-                    .clicked()
-                {
-                    self.workflow.show_report = true;
-                    ui.close();
-                }
-            });
-            self.workflow
-                .menu_rects
-                .insert("Tools".into(), menu.response.rect);
-            let menu = ui.menu_button("Windows", |ui| {
-                let available = self.available_editors();
-                for group in [
-                    "Composition",
-                    "Authoring",
-                    "Code",
-                    "Play",
-                    "Review",
-                    "Game tools",
-                    "Module tools",
-                    "Legacy",
-                ] {
-                    let entries: Vec<_> = available
-                        .iter()
-                        .filter(|d| self.window_menu_group(&d.editor) == group)
-                        .collect();
-                    if entries.is_empty() {
-                        continue;
-                    }
-                    ui.menu_button(group, |ui| {
-                        for descriptor in entries {
-                            if ui
-                                .add_enabled(
-                                    !self.workflow.blocks_document_edits(),
-                                    egui::Button::new(&descriptor.label),
-                                )
-                                .clicked()
+        ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(editor_ui::TOP_ROW_HEIGHT);
+            ui.set_row_height(editor_ui::TOP_ROW_HEIGHT);
+            ui.spacing_mut().item_spacing =
+                Vec2::new(editor_ui::TOP_ROW_GAP, editor_ui::TOP_ROW_GAP);
+            let menu_width = super::ui_kit::shell_menu_group_width(ui);
+            ui.allocate_ui_with_layout(
+                Vec2::new(menu_width, editor_ui::TOP_ROW_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    egui::MenuBar::new()
+                        .style(super::ui_kit::shell_menu_style)
+                        .ui(ui, |ui| {
                             {
-                                window = Some(descriptor.editor.clone());
-                                ui.close();
+                                let mut draw_menus = |ui: &mut egui::Ui| {
+                                    let menu = ui.menu_button("File", |ui| {
+                                        if self.menu_item(
+                                            ui,
+                                            Command::NewEmpty,
+                                            "New Project…",
+                                            "Ctrl+N",
+                                        ) {
+                                            commands.push(Command::NewEmpty);
+                                        }
+                                        if self.menu_item(
+                                            ui,
+                                            Command::Open,
+                                            "Open Project…",
+                                            "Ctrl+O",
+                                        ) {
+                                            commands.push(Command::Open);
+                                        }
+                                        ui.menu_button("Recent Projects", |ui| {
+                                            if self.workflow.recent.paths.is_empty() {
+                                                ui.label("No recent projects");
+                                            }
+                                            for path in &self.workflow.recent.paths {
+                                                let label = format!(
+                                                    "{} / {}",
+                                                    path.parent()
+                                                        .and_then(Path::file_name)
+                                                        .unwrap_or_default()
+                                                        .to_string_lossy(),
+                                                    path.file_name()
+                                                        .unwrap_or_default()
+                                                        .to_string_lossy()
+                                                );
+                                                if ui
+                                                    .add_enabled(
+                                                        !self.workflow.blocks_document_edits(),
+                                                        egui::Button::new(label),
+                                                    )
+                                                    .on_hover_text(path.display().to_string())
+                                                    .clicked()
+                                                {
+                                                    recent = Some(path.clone());
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        ui.separator();
+                                        for (command, label, shortcut) in [
+                                            (Command::Save, "Save Project", "Ctrl+S"),
+                                            (Command::SaveAs, "Save As…", "Ctrl+Shift+S"),
+                                            (Command::Import, "Import Asset…", ""),
+                                        ] {
+                                            if self.menu_item(ui, command, label, shortcut) {
+                                                commands.push(command);
+                                            }
+                                        }
+                                        self.scene_file_menu(ui);
+                                        ui.menu_button("Export", |ui| {
+                                            for (command, label) in [
+                                                (Command::ExportPlayer, "Windows Player…"),
+                                                (Command::ExportTeam, "Team editor…"),
+                                                (Command::ExportSource, "Full source project…"),
+                                            ] {
+                                                if self.menu_item(ui, command, label, "") {
+                                                    commands.push(command);
+                                                }
+                                            }
+                                        });
+                                        ui.separator();
+                                        if self.menu_item(ui, Command::Quit, "Exit", "") {
+                                            commands.push(Command::Quit);
+                                        }
+                                    });
+                                    self.workflow
+                                        .menu_rects
+                                        .insert("File".into(), menu.response.rect);
+                                    let menu = ui.menu_button("Edit", |ui| {
+                                        for (command, label, shortcut) in [
+                                            (Command::Undo, "Undo", "Ctrl+Z"),
+                                            (Command::Redo, "Redo", "Ctrl+Y / Ctrl+Shift+Z"),
+                                            (Command::History, "History / Merge", ""),
+                                            (Command::ProjectSettings, "Project Settings", ""),
+                                        ] {
+                                            if self.menu_item(ui, command, label, shortcut) {
+                                                commands.push(command);
+                                            }
+                                        }
+                                    });
+                                    self.workflow
+                                        .menu_rects
+                                        .insert("Edit".into(), menu.response.rect);
+                                    let menu = ui.menu_button("Tools", |ui| {
+                                        for (command, label) in [
+                                            (
+                                                Command::PlayPause,
+                                                if self.playing {
+                                                    "Pause Game"
+                                                } else {
+                                                    "Play Game"
+                                                },
+                                            ),
+                                            (Command::Stop, "Stop Game"),
+                                            (Command::Restart, "Restart Game"),
+                                        ] {
+                                            if self.menu_item(ui, command, label, "") {
+                                                commands.push(command);
+                                            }
+                                        }
+                                        ui.separator();
+                                        for (command, label) in [
+                                            (Command::Check, "Check Project"),
+                                            (
+                                                Command::UpdateEngineContracts,
+                                                "Publish Engine profile / update contracts",
+                                            ),
+                                            (Command::ExportPlayer, "Build Windows Player…"),
+                                            (Command::Diagnostics, "Diagnostics"),
+                                        ] {
+                                            if self.menu_item(ui, command, label, "") {
+                                                commands.push(command);
+                                            }
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                !self.workflow.report.is_empty(),
+                                                egui::Button::new("Last operation report"),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.workflow.show_report = true;
+                                            ui.close();
+                                        }
+                                    });
+                                    self.workflow
+                                        .menu_rects
+                                        .insert("Tools".into(), menu.response.rect);
+                                    let menu = ui.menu_button("Windows", |ui| {
+                                        let available = self.available_editors();
+                                        for group in [
+                                            "Composition",
+                                            "Authoring",
+                                            "Code",
+                                            "Play",
+                                            "Review",
+                                            "Game tools",
+                                            "Module tools",
+                                            "Legacy",
+                                        ] {
+                                            let entries: Vec<_> = available
+                                                .iter()
+                                                .filter(|d| {
+                                                    self.window_menu_group(&d.editor) == group
+                                                })
+                                                .collect();
+                                            if entries.is_empty() {
+                                                continue;
+                                            }
+                                            ui.menu_button(
+                                                match group {
+                                                    "Composition" => "Engine",
+                                                    "Legacy" => "Additional views",
+                                                    _ => group,
+                                                },
+                                                |ui| {
+                                                    for descriptor in entries {
+                                                        if ui
+                                                            .add_enabled(
+                                                                !self
+                                                                    .workflow
+                                                                    .blocks_document_edits(),
+                                                                egui::Button::new(
+                                                                    &descriptor.label,
+                                                                ),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            window =
+                                                                Some(descriptor.editor.clone());
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        }
+                                        ui.separator();
+                                        ui.menu_button("Workspaces", |ui| {
+                                            if ui.button("Create workspace…").clicked() {
+                                                self.workflow.workspace_dialog = Some(
+                                                    super::workspaces::WorkspaceDialog::Create(
+                                                        String::new(),
+                                                    ),
+                                                );
+                                                ui.close();
+                                            }
+                                            if let Some(id) = self.workspaces.active_id() {
+                                                if ui.button("Rename current workspace…").clicked()
+                                                {
+                                                    self.workflow.workspace_dialog = Some(
+                                                        super::workspaces::WorkspaceDialog::Rename(
+                                                            id,
+                                                            self.workspaces
+                                                                .active_name()
+                                                                .unwrap_or_default(),
+                                                        ),
+                                                    );
+                                                    ui.close();
+                                                }
+                                                if ui.button("Delete current workspace…").clicked()
+                                                {
+                                                    self.workflow.workspace_dialog = Some(
+                                                        super::workspaces::WorkspaceDialog::Delete(
+                                                            id,
+                                                        ),
+                                                    );
+                                                    ui.close();
+                                                }
+                                            }
+                                            for (command, label) in [
+                                                (Command::SaveLayout, "Save layouts"),
+                                                (Command::LoadLayout, "Reload saved layouts"),
+                                                (Command::ResetLayout, "Reset selected layout…"),
+                                            ] {
+                                                if self.menu_item(ui, command, label, "") {
+                                                    commands.push(command);
+                                                }
+                                            }
+                                        });
+                                    });
+                                    self.workflow
+                                        .menu_rects
+                                        .insert("Windows".into(), menu.response.rect);
+                                };
+                                if compact_shell {
+                                    let menu = ui.menu_button("Menu", &mut draw_menus);
+                                    self.workflow
+                                        .menu_rects
+                                        .insert("Menu".into(), menu.response.rect);
+                                } else {
+                                    draw_menus(ui);
+                                }
                             }
-                        }
-                    });
-                }
-                ui.separator();
-                ui.menu_button("Workspaces", |ui| {
-                    if ui.button("Create workspace…").clicked() {
-                        self.workflow.workspace_dialog =
-                            Some(super::workspaces::WorkspaceDialog::Create(String::new()));
-                        ui.close();
-                    }
-                    if let Some(id) = self.workspaces.active_id() {
-                        if ui.button("Rename current workspace…").clicked() {
-                            self.workflow.workspace_dialog =
-                                Some(super::workspaces::WorkspaceDialog::Rename(
-                                    id,
-                                    self.workspaces.active_name().unwrap_or_default(),
-                                ));
-                            ui.close();
-                        }
-                        if ui.button("Delete current workspace…").clicked() {
-                            self.workflow.workspace_dialog =
-                                Some(super::workspaces::WorkspaceDialog::Delete(id));
-                            ui.close();
-                        }
-                    }
-                    for (command, label) in [
-                        (Command::SaveLayout, "Save layouts"),
-                        (Command::LoadLayout, "Reload saved layouts"),
-                        (Command::ResetLayout, "Reset selected layout…"),
-                    ] {
-                        if self.menu_item(ui, command, label, "") {
-                            commands.push(command);
-                        }
-                    }
-                });
-            });
-            self.workflow
-                .menu_rects
-                .insert("Windows".into(), menu.response.rect);
-            ui.separator();
-            ui.add_enabled_ui(!self.workflow.blocks_document_edits(), |ui| {
-                self.workspace_tabs(ui)
-            });
-        });
-        ui.add(egui::Separator::default().spacing(super::editor_ui::CHROME_GAP));
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(0, super::editor_ui::CHROME_PAD))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    super::editor_ui::compact_spacing(ui);
+                            ui.separator();
+                            ui.add_enabled_ui(!self.workflow.blocks_document_edits(), |ui| {
+                                let width = ui
+                                    .available_width()
+                                    .min(editor_ui::WORKSPACE_GROUP_MAX_WIDTH);
+                                ui.allocate_ui_with_layout(
+                                    // Keep tabs inside MenuBar's centered button row. Filling
+                                    // the outer shell height here would move the next group down.
+                                    Vec2::new(width, editor_ui::WORKSPACE_TAB_HEIGHT),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_max_width(width);
+                                        ui.spacing_mut().interact_size.y =
+                                            editor_ui::WORKSPACE_TAB_HEIGHT;
+                                        ui.style_mut().wrap_mode =
+                                            Some(egui::TextWrapMode::Truncate);
+                                        self.workspace_tabs(ui)
+                                    },
+                                );
+                            });
+                        });
+                },
+            );
+            if compact_shell
+                || ui.available_size_before_wrap().x
+                    < super::ui_kit::project_group_min_width(ui, self.has_unsaved_work())
+            {
+                ui.end_row();
+            }
+            // Start with the full row height. A nested horizontal_wrapped would
+            // center a button-height child here and grow it downwards afterwards.
+            ui.allocate_ui_with_layout(
+                Vec2::new(
+                    ui.available_size_before_wrap().x.max(0.),
+                    editor_ui::TOP_ROW_HEIGHT,
+                ),
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    ui.set_min_height(editor_ui::TOP_ROW_HEIGHT);
+                    ui.spacing_mut().item_spacing.x = editor_ui::TOP_ROW_GAP;
                     use super::editor_ui::{self, Icon};
-                    let title = if self.has_unsaved_work() {
-                        format!("{} · unsaved", self.document.name)
-                    } else {
-                        self.document.name.clone()
-                    };
-                    let identity_width = if ui.available_width() >= 800. {
-                        320.
-                    } else {
-                        (ui.available_width() - 220.).clamp(64., 240.)
-                    };
+                    let title = self.document.name.clone();
+                    let dirty = self.has_unsaved_work();
+                    let identity_width = super::ui_kit::project_title_width(ui, dirty);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(identity_width, 32.),
+                        Vec2::new(identity_width, editor_ui::TOP_ROW_HEIGHT),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_width(identity_width);
@@ -1773,6 +1853,13 @@ impl Editor {
                             });
                         },
                     );
+                    if dirty {
+                        super::ui_kit::badge_with_tone(
+                            ui,
+                            "Unsaved",
+                            super::ui_kit::BadgeTone::Warning,
+                        );
+                    }
                     ui.separator();
                     for (command, icon, label) in [
                         (
@@ -1804,7 +1891,14 @@ impl Editor {
                                 self.command_disabled_reason(command)
                             )
                         };
-                        let response = editor_ui::icon_button(ui, icon, &help, enabled, false);
+                        let response = editor_ui::icon_button_sized(
+                            ui,
+                            icon,
+                            &help,
+                            enabled,
+                            false,
+                            editor_ui::BUTTON_HEIGHT,
+                        );
                         self.workflow
                             .command_targets
                             .insert(format!("{command:?}"), response.rect);
@@ -1813,34 +1907,51 @@ impl Editor {
                         }
                     }
                     ui.separator();
-                    if editor_ui::icon_button(
+                    let save = editor_ui::icon_button_sized(
                         ui,
                         Icon::Save,
                         "Save Project · Ctrl+S",
                         self.command_available(Command::Save),
                         false,
-                    )
-                    .clicked()
-                    {
+                        editor_ui::BUTTON_HEIGHT,
+                    );
+                    self.workflow
+                        .command_targets
+                        .insert("Save".into(), save.rect);
+                    if save.clicked() {
                         commands.push(Command::Save);
                     }
-                    if ui.available_width() > 180. {
-                        ui.label(if self.can_author_engine() {
-                            "Full · sources checked"
-                        } else {
-                            "Project editing · Engine locked"
-                        });
+                    let rights = if self.can_author_engine() {
+                        "Full · sources checked"
+                    } else {
+                        "Project editing · Engine locked"
+                    };
+                    let rights_width = ui
+                        .painter()
+                        .layout_no_wrap(
+                            rights.into(),
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            editor_ui::TEXT,
+                        )
+                        .size()
+                        .x
+                        + 2. * f32::from(editor_ui::BADGE_PADDING_X);
+                    if ui.available_size_before_wrap().x >= rights_width {
+                        super::ui_kit::badge(ui, rights);
                     }
                     if let Some(job) = &self.workflow.job {
                         ui.spinner();
-                        ui.label(format!(
+                        let progress = format!(
                             "{} · {:.1}s",
                             job.title,
                             job.started.elapsed().as_secs_f32()
-                        ));
+                        );
+                        ui.add(egui::Label::new(&progress).truncate())
+                            .on_hover_text(progress);
                     }
-                });
-            });
+                },
+            );
+        });
         let ctx = ui.ctx().clone();
         if let Some(path) = recent {
             self.request_action(Action::OpenPath(path), &ctx);
@@ -1948,6 +2059,14 @@ impl Editor {
             self.workflow.capture_material = Some(MaterialCapture::CheckFileMenu);
             return;
         }
+        if matches!(
+            self.workflow.capture_material,
+            Some(MaterialCapture::OpenFileMenu)
+        ) && let Some(rect) = self.workflow.menu_rects.get("Menu")
+        {
+            Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
+            return;
+        }
         if let Some(MaterialCapture::CloseFileMenu) = self.workflow.capture_material {
             for pressed in [true, false] {
                 input.events.push(egui::Event::Key {
@@ -1964,11 +2083,14 @@ impl Editor {
         let Some(menu) = &self.workflow.capture_menu else {
             return;
         };
-        let Some(rect) = self.workflow.menu_rects.get(menu) else {
+        let direct = self.workflow.menu_rects.get(menu);
+        let Some(rect) = direct.or_else(|| self.workflow.menu_rects.get("Menu")) else {
             return;
         };
         Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
-        self.workflow.capture_menu = None;
+        if direct.is_some() {
+            self.workflow.capture_menu = None;
+        }
     }
 
     #[cfg(feature = "verification")]
@@ -2109,46 +2231,85 @@ impl Editor {
         if !self.workflow.blocks_document_edits() {
             self.draw_scene_source_dialog(ctx);
         }
-        if self.workflow.guard.is_some() {
-            let response = egui::Modal::new(egui::Id::new("unsaved-project")).show(ctx,|ui| {
-                ui.set_width((ctx.content_rect().width()-32.).clamp(160.,560.)); ui.heading("Unsaved changes");
-                ui.label("Save the current project before continuing?");
-                self.module_tool_draft_resolutions_ui(ui);
-                if self.game_workbench.has_graph_draft() { ui.label("There is a Gameplay Systems draft. Click Cancel, apply or discard the draft in the editor, then try saving again."); }
-                if !self.status.is_empty() { ui.label(&self.status); }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!self.blocking_guard_tools() && !self.game_workbench.has_inspector_drafts() && !self.game_workbench.has_graph_draft(), egui::Button::new("Save and continue")).clicked() { Some(0) }
-                    else if !matches!(self.workflow.guard, Some(Action::Asset(_) | Action::Scene(_))) && ui.add_enabled(!self.blocking_guard_tools() && !self.game_workbench.has_inspector_drafts(), egui::Button::new(if matches!(self.workflow.guard, Some(Action::Check | Action::Export(_))) { "Use saved version" } else { "Don't save" })).clicked() { Some(1) }
-                    else if ui.button("Cancel").clicked() { Some(2) } else { None }
-                }).inner
-            });
-            if let Some(choice) = response.inner {
-                self.resolve_guard(choice, ctx);
-            } else if response.should_close() {
-                self.cancel_guard();
-            }
+        self.draw_new_project_dialog(ctx);
+        self.draw_unsaved_project_dialog(ctx);
+        self.draw_operation_report(ctx);
+    }
+
+    #[cfg(feature = "verification")]
+    pub(super) fn show_unsaved_verification_guard(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        #[cfg(not(test))]
+        if !self.ui_capture.is_configured() {
+            return Err("Native Unsaved verification requires configured capture shutdown".into());
         }
-        if self.workflow.show_report {
-            let response = egui::Modal::new(egui::Id::new("operation-report")).show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 32.).clamp(160., 720.));
-                ui.heading("Operation result");
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 160.).clamp(48., 440.))
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(&self.workflow.report)
-                                .wrap()
-                                .selectable(true),
-                        );
-                    });
-                self.module_tool_draft_resolutions_ui(ui);
-                ui.button("Close").clicked()
-            });
-            if response.inner || response.should_close() {
-                self.workflow.show_report = false;
+        if self.workflow.blocks_document_edits()
+            || self.scene_source_ui.active()
+            || self.has_unsaved_work()
+        {
+            return Err("Unsaved verification requires an idle unchanged input".into());
+        }
+        // A local JSON-text draft exercises the real guard without publishing
+        // a candidate or changing the authored document/history/files.
+        self.json_draft =
+            serde_json::to_string_pretty(&self.document).map_err(|error| error.to_string())?;
+        self.json_draft.push('\n');
+        self.json_dirty = true;
+        self.request_action(Action::Quit, ctx);
+        if !matches!(self.workflow.guard, Some(Action::Quit)) {
+            return Err("Unsaved verification did not enter the Quit guard".into());
+        }
+        // workflow_capture_frame permits capture shutdown directly; no guard
+        // choice, Save, native picker or publication is dispatched.
+        Ok(())
+    }
+
+    #[cfg(feature = "verification")]
+    pub(super) fn show_new_project_verification_form(&mut self) -> Result<(), String> {
+        if self.workflow.blocks_document_edits() || self.scene_source_ui.active() {
+            return Err("Finish the current operation before showing the verification form".into());
+        }
+        self.workflow.new_project_dialog = Some(new_project_dialog::NewProjectDialog::new(
+            workspace_files::ProjectTemplate::Empty,
+            self.workflow.new_engine_choice,
+        ));
+        Ok(())
+    }
+
+    fn draw_new_project_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.workflow.new_project_dialog.take() else {
+            return;
+        };
+        let mut templates = vec![new_project_dialog::FirstScene::EMPTY];
+        templates.extend(
+            module_engine_editor_composition::authoring()
+                .templates()
+                .map(|template| new_project_dialog::FirstScene {
+                    id: workspace_files::ProjectTemplate(template.id),
+                    label: template.menu_label,
+                    project_name: template.label,
+                }),
+        );
+        match dialog.show(ctx, self.can_author_engine(), &templates) {
+            Some(new_project_dialog::Outcome::Cancel) => {
+                self.workflow.new_uses_saved = false;
+                self.workflow.new_project_name = None;
             }
+            Some(new_project_dialog::Outcome::Create {
+                name,
+                template,
+                engine,
+            }) => {
+                self.workflow.new_engine_choice = engine;
+                self.workflow.new_project_name = name;
+                self.start_dialog(DialogPurpose::New(template), ctx);
+            }
+            None => self.workflow.new_project_dialog = Some(dialog),
         }
     }
+
     fn resolve_guard(&mut self, choice: u8, ctx: &egui::Context) {
         if self.workflow.guard.is_none() {
             return;
@@ -2584,6 +2745,157 @@ pub(crate) mod workflow_tests {
     use super::*;
     use eframe::egui::{Event, Id, Pos2, Rect, Sense, Vec2};
     use module_engine_core::{WorldKind, demo_document};
+
+    #[test]
+    fn shell_toolbar_merges_reference_row_and_keeps_all_commands_reachable_when_narrow() {
+        let (fixture, mut editor) = Fixture::new(false);
+        editor.playing = false;
+        let document = editor.document.clone();
+        let bytes = fs::read(&fixture.path).unwrap();
+        for long_dirty in [false, true] {
+            editor.document = document.clone();
+            if long_dirty {
+                editor.document.name = "A long authored project name ".repeat(8);
+            }
+            let expected = editor.document.clone();
+            let history = editor.history.current_id();
+            for width in [1580., 1100., 640., 320.] {
+                let ctx = egui::Context::default();
+                editor_ui::configure(&ctx);
+                let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 480.));
+                for _ in 0..2 {
+                    let output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            focused: true,
+                            ..Default::default()
+                        },
+                        |ui| editor.draw_workflow_toolbar(ui),
+                    );
+                    output.drop_without_applying_deltas();
+                }
+                let targets: Vec<_> = ["PlayPause", "Stop", "Restart", "Save"]
+                    .into_iter()
+                    .map(|name| {
+                        let rect = editor.workflow.command_targets[name];
+                        assert!(
+                            screen.contains_rect(rect),
+                            "{name} at width {width}: {rect:?}"
+                        );
+                        rect
+                    })
+                    .collect();
+                for (index, rect) in targets.iter().enumerate() {
+                    for other in targets.iter().skip(index + 1) {
+                        assert!(
+                            !rect.intersects(*other),
+                            "Overlapping command hit areas at {width}"
+                        );
+                    }
+                }
+                if width < editor_ui::COMPACT_HOST_WIDTH {
+                    assert!(screen.contains_rect(editor.workflow.menu_rects["Menu"]));
+                } else {
+                    for menu in ["File", "Edit", "Tools", "Windows"] {
+                        assert!(screen.contains_rect(editor.workflow.menu_rects[menu]));
+                    }
+                }
+                if width == 1580. {
+                    let menu = editor.workflow.menu_rects["File"];
+                    assert!(
+                        (menu.center().y - targets[0].center().y).abs() <= 1.,
+                        "File and playback need one row at {width}, dirty={long_dirty}, menu={menu:?}, buttons={targets:?}"
+                    );
+                    assert!((targets[0].center().y - targets[3].center().y).abs() <= 1.);
+                }
+                assert_eq!(editor.document, expected);
+                assert_eq!(editor.history.current_id(), history);
+                assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+                assert!(!editor.history.can_undo());
+            }
+        }
+    }
+
+    #[cfg(feature = "verification")]
+    #[test]
+    fn verification_new_project_form_only_keeps_document_history_and_picker_idle() {
+        let (fixture, mut editor) = Fixture::new(true);
+        let document = editor.document.clone();
+        let history = editor.history.current_id();
+        let bytes = fs::read(&fixture.path).unwrap();
+        editor.show_verification_view("new-project-dialog").unwrap();
+        assert!(editor.workflow.new_project_dialog.is_some());
+        assert!(editor.workflow.job.is_none() && editor.workflow.guard.is_none());
+        assert!(editor.workflow.picker_requests.is_empty());
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.history.current_id(), history);
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+        assert!(!editor.has_unsaved_work());
+    }
+
+    #[cfg(feature = "verification")]
+    #[test]
+    fn verification_unsaved_guard_is_a_local_draft_without_publication_or_picker() {
+        let (fixture, mut editor) = Fixture::new(true);
+        let document = editor.document.clone();
+        let history = editor.history.current_id();
+        let bytes = fs::read(&fixture.path).unwrap();
+        editor.show_verification_view("unsaved-dialog").unwrap();
+        assert!(matches!(editor.workflow.guard, Some(Action::Quit)));
+        assert!(editor.json_dirty && editor.workflow.job.is_none());
+        assert!(editor.workflow.picker_requests.is_empty());
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.history.current_id(), history);
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+        editor.cancel_guard();
+        assert!(editor.workflow.guard.is_none());
+    }
+
+    #[test]
+    fn shell_compact_menu_exposes_the_same_four_groups_without_authoring_changes() {
+        for width in [733., 320.] {
+            let (fixture, mut editor) = Fixture::new(true);
+            let ctx = egui::Context::default();
+            editor_ui::configure(&ctx);
+            let document = editor.document.clone();
+            let bytes = fs::read(&fixture.path).unwrap();
+            let mut draw = |events| {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 700.))),
+                        focused: true,
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| editor.draw_workflow_toolbar(ui),
+                );
+                output.drop_without_applying_deltas();
+                editor.workflow.menu_rects.clone()
+            };
+            draw(vec![]);
+            let menu = draw(vec![])["Menu"].center();
+            for pressed in [true, false] {
+                draw(vec![
+                    Event::PointerMoved(menu),
+                    Event::PointerButton {
+                        pos: menu,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+            let menus = draw(vec![]);
+            for label in ["File", "Edit", "Tools", "Windows"] {
+                assert!(
+                    menus.contains_key(label),
+                    "Missing compact {label} at {width}"
+                );
+            }
+            assert_eq!(editor.document, document);
+            assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+        }
+    }
 
     pub(crate) fn save_fixture(editor: &mut Editor) -> bool {
         editor.save_workflow()
@@ -4738,6 +5050,73 @@ pub(crate) mod workflow_tests {
         assert!(editor.workflow.job.is_none() && editor.workflow.show_report);
     }
 
+    fn choose_new_project_form(editor: &mut Editor, ctx: &egui::Context, label: &str) {
+        let mut target = None;
+        for _ in 0..2 {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    focused: true,
+                    ..Default::default()
+                },
+                |_| {
+                    editor.draw_workflow_modals(ctx);
+                },
+            );
+            target = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+        }
+        let pos = target.unwrap_or_else(|| panic!("Missing form action {label}"));
+        let output = ctx.run_ui(
+            egui::RawInput {
+                focused: true,
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            |_| {
+                editor.draw_workflow_modals(ctx);
+            },
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn new_project_form_cancel_keeps_authoring_history_and_never_opens_picker() {
+        let (fixture, mut editor) = Fixture::new(true);
+        let ctx = egui::Context::default();
+        editor_ui::configure(&ctx);
+        let document = editor.document.clone();
+        let history = editor.history.current_id();
+        let bytes = fs::read(&fixture.path).unwrap();
+        editor.dispatch_command(Command::NewEmpty, &ctx);
+        assert!(editor.workflow.new_project_dialog.is_some());
+        assert!(editor.workflow.blocks_document_edits());
+        choose_new_project_form(&mut editor, &ctx, "Cancel");
+        assert!(editor.workflow.new_project_dialog.is_none());
+        assert!(editor.workflow.picker_requests.is_empty());
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.history.current_id(), history);
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+    }
+
     #[test]
     fn new_save_as_recent_repeated_dialogs_use_current_unicode_project_path() {
         let (fixture, mut editor) = Fixture::new(true);
@@ -4747,6 +5126,7 @@ pub(crate) mod workflow_tests {
         let new_folder = fixture.root.join("Новая-😀");
         editor.workflow.picker_result = Some(Ok(Some(new_folder.clone())));
         editor.dispatch_command(Command::NewEmpty, &ctx);
+        choose_new_project_form(&mut editor, &ctx, "Create");
         drain_file_job(&mut editor, &ctx);
         assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
         let new_path = new_folder.join("project.json").canonicalize().unwrap();
@@ -4793,6 +5173,9 @@ pub(crate) mod workflow_tests {
             let before = file_command_state(&editor);
             editor.workflow.picker_result = Some(Ok(None));
             editor.dispatch_command(command, &ctx);
+            if command == Command::NewEmpty {
+                choose_new_project_form(&mut editor, &ctx, "Create");
+            }
             drain_file_job(&mut editor, &ctx);
             assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
             assert_file_command_state(&editor, &before, "post-Recent cancelled picker");

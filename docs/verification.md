@@ -111,7 +111,7 @@ arguments retain the previous heavy legacy suite**.
 | `export-reproducibility` | Two independent Release builds export the same native settings project from separate source and target directories. | Windows only. Compares Player and Team files and exercises a different installed menu choice with persistence. |
 | `package` | Two ignored `game_package` checks: native target modes and concurrent immutable snapshots. They build minimal Cargo fixtures and execute their products. | **Not a real Full/Team/Player game export, relocation, or full delivery acceptance.** These CLI checks remain a targeted/legacy route. |
 
-Linux CI also runs `native-window-acquire-recovery` under Xvfb with Mesa and Khronos validation. It interrupts recording after swapchain acquisition, retries after a fence reset without submission, and checks shutdown following an error. Windows can run the same test explicitly on a Vulkan desktop.
+Linux CI also runs `native-window-acquire-recovery` under Xvfb with Mesa and Khronos validation. It interrupts recording after swapchain acquisition, retries after a fence reset without submission, and checks shutdown following an error. After recovery, a clipped rectangle must cover exactly the expected pixels at 100% and 150% scale, including the last row and column. Windows can run the same test explicitly on a Vulkan desktop.
 
 <a id="module-parity"></a>
 

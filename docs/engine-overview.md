@@ -10,7 +10,7 @@ introduce another executor, an Engine catalogue or a new authored document forma
 
 ## Opening the overview
 
-With Full Engine authoring available, choose **Windows → Composition → Engine Overview** or
+With Full Engine authoring available, choose **Windows → Engine → Engine Overview** or
 select **Engine Overview** in an area's type selector. A fresh Engine layout
 starts with this pane. Existing saved personal layouts keep their areas, types
 and graph navigation. The Project default remains Scene/Hierarchy/Inspector/Assets.

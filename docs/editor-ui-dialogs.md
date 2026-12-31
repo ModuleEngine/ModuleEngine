@@ -2,6 +2,8 @@
 
 [English](editor-ui-dialogs.md) | [Русский](ru/editor-ui-dialogs.md) | [Catalogue](editor-ui-catalog.md)
 
+> **Visual numbers and colours superseded.** The look, density, colours and sizes in this document are replaced by [Islands Dark design](editor-ui-islands.md) (see [what is superseded](editor-ui-islands.md#superseded)). Behavioural rules here stay valid.
+
 Complete EN/RU meaning comes from one bilingual catalogue. All pictures are design proposals, not running-editor captures. Mockup UI is English under the language contract. Eight state categories are specified per surface, including explained N/A. An existing surface does not mean its proposed layout is implemented.
 
 <a id="n01"></a>
@@ -414,11 +416,11 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 - Name the pending action and current project, and list unresolved JSON/schedule/module-tool drafts.
 
-- Save and continue is unavailable until tool drafts are applied/discarded. Hidden/inactive tool drafts support explicit Discard.
+- Check uses Save and check. Export uses Save and export. Other transitions use Save and continue. Apply or discard tool drafts to enable saving. Hidden or inactive tools also offer Discard.
 
 - Use saved version is for Check/export, Don’t save for eligible transitions; neither appears as an asset-transaction escape hatch.
 
-**Actions / controls:** `Save and continue`, `Use saved version / Don’t save when permitted`, `Cancel`, `Discard module draft`
+**Actions / controls:** `Save and check`, `Save and export`, `Save and continue`, `Use saved version / Don’t save when permitted`, `Cancel`, `Discard module draft`
 
 ### States
 

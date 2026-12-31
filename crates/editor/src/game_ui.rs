@@ -7,6 +7,8 @@ mod graph_apply;
 mod hierarchy_ui;
 #[path = "inspector_drafts.rs"]
 mod inspector_drafts;
+#[path = "game_ui/inspector_panel.rs"]
+mod inspector_panel;
 #[path = "game_ui/system_navigation.rs"]
 mod system_navigation;
 use crate::player::update_render_diagnostic;
@@ -38,15 +40,16 @@ impl GameWorkbench {
                 .expect("Real stock player actor");
             assert_eq!(object.components["actor"]["speed"], serde_json::json!(6.0));
             let base = object.components.clone();
-            self.inspector_drafts.activate(
+            self.inspector.drafts.activate(
                 (game.entry_scene.clone(), object.object.id),
                 base,
                 BTreeMap::new(),
                 "{}".into(),
-                &mut self.component_drafts,
-                &mut self.advanced,
+                &mut self.inspector.component_drafts,
+                &mut self.inspector.advanced,
             );
-            self.component_drafts.get_mut("actor").unwrap()["speed"] = serde_json::json!(6.731);
+            self.inspector.component_drafts.get_mut("actor").unwrap()["speed"] =
+                serde_json::json!(6.731);
             assert!(self.has_inspector_drafts());
         } else {
             self.graph_base = Some(game.execution.clone());
@@ -62,7 +65,7 @@ impl GameWorkbench {
         }
     }
     pub(super) fn diagnostic_pending_snapshot(&self) -> Value {
-        serde_json::json!({"inspector":self.inspector_drafts.diagnostic_snapshot(&self.component_drafts,&self.advanced),"graph":self.graph_draft,"base":self.graph_base,"text":self.graph_text,"text_dirty":self.graph_text_dirty})
+        serde_json::json!({"inspector":self.inspector.drafts.diagnostic_snapshot(&self.inspector.component_drafts,&self.inspector.advanced),"graph":self.graph_draft,"base":self.graph_base,"text":self.graph_text,"text_dirty":self.graph_text_dirty})
     }
 }
 
@@ -78,94 +81,6 @@ use std::{
     sync::{Arc, mpsc},
     time::Duration,
 };
-/// The document owner decides whether an Inspector edit is accepted. Keeping
-/// these acknowledgements next to the candidate makes rejection a simple drop.
-#[derive(Default)]
-pub(crate) struct InspectorChanges {
-    fields: Vec<(String, Option<Value>)>,
-    raw: bool,
-}
-
-struct InspectorSource {
-    activity: CompositionActivity,
-    manifest: module_engine_project::AssetManifest,
-    resolved: Vec<GameEntity>,
-    draft_schemas: BTreeMap<String, Value>,
-    raw: Option<String>,
-}
-
-impl InspectorSource {
-    fn prepare(
-        ui: &mut egui::Ui,
-        document: &GraphDocument,
-        game: &GameProject,
-        composition: &CompositionContext,
-        scene: &str,
-        selected: Option<u64>,
-    ) -> Result<Self, String> {
-        let mut show_error = |error: String| {
-            ui.colored_label(Color32::LIGHT_RED, &error);
-            error
-        };
-        let activity = composition.activity(document).map_err(&mut show_error)?;
-        let manifest = module_engine_project::AssetManifest::from_value(&document.asset_manifest)?;
-        let asset_paths = manifest.asset_paths();
-        let validation = ComponentValidationContext {
-            scenes: &game.scenes,
-            modules: &activity.modules,
-            asset_paths: Some(&asset_paths),
-            active_components: Some(&activity.components),
-        };
-        let resolved = game
-            .resolve_scene_with_context(scene, &composition.systems, &validation)
-            .map_err(show_error)?;
-        let schemas = composition.systems.components();
-        let raw = selected
-            .and_then(|id| {
-                game.scenes[scene]
-                    .objects
-                    .iter()
-                    .find(|object| object.object.id == id)
-            })
-            .map(|object| {
-                serde_json::to_string_pretty(&json!({
-                    "components": object.components,
-                    "overrides": object.overrides,
-                    "references": object.references,
-                }))
-                .unwrap_or_default()
-            });
-        let draft_schemas = if raw.is_some() {
-            activity
-                .components
-                .iter()
-                .filter_map(|name| {
-                    schemas
-                        .schema(name)
-                        .map(|schema| (name.clone(), serde_json::to_value(schema).unwrap()))
-                })
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
-        Ok(Self {
-            activity,
-            manifest,
-            resolved,
-            draft_schemas,
-            raw,
-        })
-    }
-}
-
-struct InspectorCache {
-    revision: u64,
-    backend: PathBuf,
-    scene: String,
-    selected: Option<u64>,
-    prepared: Arc<(CompositionContext, InspectorSource)>,
-}
-
 struct HostPreparation {
     document: GraphDocument,
     context: PreparationContext,
@@ -348,14 +263,9 @@ pub struct GameWorkbench {
     visible_scene_owners: BTreeSet<u64>,
     pub error: Option<String>,
     render_error: Option<String>,
-    component_drafts: BTreeMap<String, Value>,
     animation_models: Option<(PathBuf, module_engine_content::ContentLibrary)>,
     animation_selection_enabled: bool,
-    inspector_drafts: inspector_drafts::InspectorDrafts,
-    inspector_cache: Option<InspectorCache>,
-    advanced: String,
-    template_drafts: BTreeMap<String, TemplateDraft>,
-    template_name: String,
+    inspector: inspector_panel::InspectorPanelState,
     hierarchy: hierarchy_ui::HierarchyState,
     systems: CanvasState,
     systems_focus: Option<SystemNodeFocus>,
@@ -445,14 +355,9 @@ impl GameWorkbench {
             visible_scene_owners: BTreeSet::new(),
             error: None,
             render_error: None,
-            component_drafts: BTreeMap::new(),
             animation_models: None,
             animation_selection_enabled: false,
-            inspector_drafts: Default::default(),
-            inspector_cache: None,
-            advanced: String::new(),
-            template_drafts: BTreeMap::new(),
-            template_name: String::new(),
+            inspector: Default::default(),
             hierarchy: Default::default(),
             systems: {
                 let mut canvas = CanvasState::new("game-systems");
@@ -1458,31 +1363,74 @@ impl GameWorkbench {
                 .zip(self.graph_base.as_ref())
                 .is_some_and(|(draft, base)| draft != base)
     }
+    #[cfg(feature = "verification")]
+    pub(crate) fn verification_select_inspector_object(
+        &mut self,
+        document: &GraphDocument,
+    ) -> Result<u64, String> {
+        let game = document
+            .game
+            .as_ref()
+            .ok_or("No authored game for Inspector verification")?;
+        if !game.scenes.contains_key(&self.scene) && !game.scenes.contains_key(&game.entry_scene) {
+            return Err("Entry scene is absent from the authored project".into());
+        }
+        self.normalize_selection(game);
+        let visible = self.hierarchy.verification_visible_ids(game, &self.scene);
+        let resolved = game.resolve_scene(&self.scene)?;
+        let eligible =
+            |id: u64| visible.contains(&id) && resolved.iter().any(|entity| entity.object.id == id);
+        let selected = self
+            .selected
+            .filter(|id| eligible(*id))
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .find(|entity| {
+                        eligible(entity.object.id) && entity.components.contains_key("player")
+                    })
+                    .map(|entity| entity.object.id)
+            })
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .find(|entity| eligible(entity.object.id))
+                    .map(|entity| entity.object.id)
+            })
+            .ok_or("No visible authored object for Inspector verification")?;
+        self.select(Some(selected));
+        Ok(selected)
+    }
+
     #[cfg(test)]
     pub(crate) fn inspector_inputs_for_test(
         &mut self,
     ) -> (&mut BTreeMap<String, Value>, &mut String) {
-        (&mut self.component_drafts, &mut self.advanced)
+        (
+            &mut self.inspector.component_drafts,
+            &mut self.inspector.advanced,
+        )
     }
 
     #[cfg(feature = "verification")]
     pub fn inspector_raw_text(&self) -> &str {
-        &self.advanced
+        &self.inspector.advanced
     }
 
     pub fn has_inspector_drafts(&self) -> bool {
-        !self.template_drafts.is_empty()
+        !self.inspector.template_drafts.is_empty()
             || self
-                .inspector_drafts
-                .has_drafts(&self.component_drafts, &self.advanced)
+                .inspector
+                .drafts
+                .has_drafts(&self.inspector.component_drafts, &self.inspector.advanced)
     }
     pub fn discard_inspector_drafts(&mut self) {
-        self.inspector_drafts.clear();
-        self.component_drafts.clear();
-        self.template_drafts.clear();
+        self.inspector.drafts.clear();
+        self.inspector.component_drafts.clear();
+        self.inspector.template_drafts.clear();
     }
     pub(super) fn reconcile_template_drafts(&mut self, game: Option<&GameProject>) {
-        self.template_drafts.retain(|name, draft| {
+        self.inspector.template_drafts.retain(|name, draft| {
             game.and_then(|game| game.prefabs.get(name)) != Some(&draft.value)
         });
     }
@@ -2296,332 +2244,6 @@ impl GameWorkbench {
             Duration::from_millis(250)
         });
     }
-    #[cfg(any(test, feature = "verification"))]
-    pub fn inspector_ui(&mut self, ui: &mut egui::Ui, document: &mut GraphDocument) -> bool {
-        if let Some((game, changes)) = self.edit_inspector(ui, document, None) {
-            let changed = document.game.as_ref() != Some(&game);
-            document.game = Some(game);
-            self.accept_inspector_changes(changes);
-            return changed;
-        }
-        false
-    }
-
-    pub(crate) fn accept_inspector_changes(&mut self, changes: InspectorChanges) {
-        for (name, value) in changes.fields {
-            self.inspector_drafts
-                .accept(&name, value, &mut self.component_drafts);
-        }
-        if changes.raw {
-            self.inspector_drafts.accept_raw(&self.advanced);
-        }
-    }
-
-    pub(crate) fn edit_inspector(
-        &mut self,
-        ui: &mut egui::Ui,
-        document: &GraphDocument,
-        revision: Option<u64>,
-    ) -> Option<(GameProject, InspectorChanges)> {
-        let Some(game) = document.game.as_ref() else {
-            ui.label("No authored scene");
-            return None;
-        };
-        self.normalize_selection(game);
-        let backend = self.backend_root.as_deref().unwrap_or(Path::new("."));
-        let prepared = match &self.inspector_cache {
-            Some(cache)
-                if revision == Some(cache.revision)
-                    && backend == cache.backend
-                    && self.scene == cache.scene
-                    && self.selected == cache.selected =>
-            {
-                Arc::clone(&cache.prepared)
-            }
-            _ => {
-                let composition = match crate::host::composition_at(backend) {
-                    Ok(composition) => composition,
-                    Err(error) => {
-                        ui.colored_label(Color32::LIGHT_RED, &error);
-                        self.error = Some(error);
-                        return None;
-                    }
-                };
-                let source = match InspectorSource::prepare(
-                    ui,
-                    document,
-                    game,
-                    &composition,
-                    &self.scene,
-                    self.selected,
-                ) {
-                    Ok(source) => source,
-                    Err(error) => {
-                        self.error = Some(error);
-                        return None;
-                    }
-                };
-                let prepared = Arc::new((composition, source));
-                self.inspector_cache = revision.map(|revision| InspectorCache {
-                    revision,
-                    backend: backend.to_path_buf(),
-                    scene: self.scene.clone(),
-                    selected: self.selected,
-                    prepared: Arc::clone(&prepared),
-                });
-                prepared
-            }
-        };
-        let (composition, source) = &*prepared;
-        self.draw_inspector(ui, game, composition, source)
-    }
-
-    #[cfg(test)]
-    fn inspector_ui_with_composition(
-        &mut self,
-        ui: &mut egui::Ui,
-        document: &mut GraphDocument,
-        composition: &CompositionContext,
-    ) -> bool {
-        let Some(game) = document.game.as_ref() else {
-            ui.label("No authored scene");
-            return false;
-        };
-        self.normalize_selection(game);
-        let source = match InspectorSource::prepare(
-            ui,
-            document,
-            game,
-            composition,
-            &self.scene,
-            self.selected,
-        ) {
-            Ok(source) => source,
-            Err(error) => {
-                self.error = Some(error);
-                return false;
-            }
-        };
-        if let Some((game, changes)) = self.draw_inspector(ui, game, composition, &source) {
-            let changed = document.game.as_ref() != Some(&game);
-            document.game = Some(game);
-            self.accept_inspector_changes(changes);
-            return changed;
-        }
-        false
-    }
-
-    fn draw_inspector(
-        &mut self,
-        ui: &mut egui::Ui,
-        original: &GameProject,
-        composition: &CompositionContext,
-        source: &InspectorSource,
-    ) -> Option<(GameProject, InspectorChanges)> {
-        // Edit only the selected object. A repaint must not duplicate unrelated
-        // scenes or prefabs, or compare the whole project to discover a no-op.
-        let mut game = std::borrow::Cow::Borrowed(original);
-        let mut changes = InspectorChanges::default();
-        let InspectorSource {
-            activity,
-            manifest,
-            resolved,
-            draft_schemas,
-            raw,
-        } = source;
-        let active = &activity.components;
-        let schemas = composition.systems.components();
-        let fields = ComponentEditorContext {
-            modules: &activity.modules,
-            components: &activity.components,
-            entities: resolved,
-            manifest,
-        };
-        let pending = self.has_inspector_drafts();
-        ui.add_sized(
-            [ui.available_width(), 28.],
-            egui::Label::new(if pending {
-                "Inspector drafts · unapplied"
-            } else {
-                "Inspector drafts · none"
-            })
-            .truncate(),
-        );
-        if ui
-            .add_enabled(pending, egui::Button::new("Discard Inspector drafts"))
-            .clicked()
-        {
-            self.discard_inspector_drafts();
-        }
-        if self.selected.is_none() {
-            ui.label("Select an object in Scene or Hierarchy.");
-        }
-        if self.play_session {
-            ui.label("Play · editing is available after Stop");
-        }
-        egui::ScrollArea::vertical().show(ui,|ui|{
-            if let Some(id) = self.selected
-                && let Some(entity) = resolved.iter().find(|entity| entity.object.id == id)
-                && let Some(scene) = original.scenes.get(&self.scene)
-                && let Some(index) = scene.objects.iter().position(|object| object.object.id == id)
-            {
-                let templates = &original.prefabs;
-                let attached = entity.components.keys().cloned().collect::<BTreeSet<_>>();
-                let parents = scene.objects.iter().filter(|object| object.object.id != id).map(|object| object.object.id);
-                let mut edited = scene.objects[index].clone();
-                let object = &mut edited;
-                let prefab = object.prefab.as_ref().and_then(|name| templates.get(name));
-                let draft_base=entity.components.clone();
-                self.inspector_drafts.activate((self.scene.clone(),id),draft_base,draft_schemas.clone(),raw.clone().unwrap_or_default(),&mut self.component_drafts,&mut self.advanced);
-                ui.add_enabled_ui(!self.play_session,|ui|{
-                    ui.label(egui::RichText::new(hierarchy_ui::object_label(object)).size(20.).strong());
-                    ui.small(object.prefab.as_deref().map_or("Local object".into(),|name|format!("Linked template: {name}")));
-                    crate::app::editor_ui::section(ui,"Transform");
-                    ui.scope(|ui|{ui.set_max_width(ui.available_width().min(720.));
-                        for(name,values)in ComponentRegistry::TRANSFORM.fields_mut(&mut object.object.transform){
-                            let narrow=ui.available_width()<360.;
-                            if narrow {ui.label(name);}
-                            ui.horizontal(|ui|{
-                                if !narrow{ui.add_sized([112.,28.],egui::Label::new(name));}
-                                let width=((ui.available_width()-16.)/3.).clamp(20.,160.);
-                                for (axis,value) in ["X","Y","Z"].into_iter().zip(values){ui.add_sized([width,28.],egui::DragValue::new(value).speed(0.05).max_decimals(3).prefix(format!("{axis} ")));}
-                            });
-                        }
-                    });
-                    egui::ComboBox::from_id_salt("object-parent").selected_text(object.object.parent.map_or("Root".into(),|parent|parent.to_string())).show_ui(ui,|ui|{
-                        ui.selectable_value(&mut object.object.parent,None,"Root");for parent in parents{ui.selectable_value(&mut object.object.parent,Some(parent),parent.to_string());}
-                    });
-                    let mut color=entity.object.color;
-                    if ui.color_edit_button_srgba_unmultiplied(&mut color).changed(){object.object.color=color;if let Some(base)=prefab{if color==base.color{object.overrides.remove("color");}else{object.overrides.insert("color".into(),json!(color));}}}
-                    let before=object.prefab.clone();
-                    egui::ComboBox::from_id_salt("object-prefab").selected_text(object.prefab.as_deref().unwrap_or("No template")).show_ui(ui,|ui|{
-                        ui.selectable_value(&mut object.prefab,None,"No template");for name in templates.keys(){ui.selectable_value(&mut object.prefab,Some(name.clone()),name);}
-                    });
-                    if object.prefab!=before{link_template(object,entity,templates);}
-                    let visible=self.component_drafts.keys().filter(|name|active.contains(*name)&&schemas.schema(name).is_some()).cloned().collect::<Vec<_>>();
-                    for name in visible{let schema=schemas.schema(&name).unwrap();ui.add_space(16.);ui.push_id(&name,|ui|{egui::CollapsingHeader::new(egui::RichText::new(&schema.label).size(16.).strong()).default_open(true).show(ui,|ui|{
-                        ui.small(format!("{} · contract {}",schema.owner_module,schema.version));
-                        ui.small(component_origin(object,prefab,&name));
-                        let draft=self.component_drafts.get_mut(&name).unwrap();component_editor(ui,schema,draft,&attached,&fields);let value=draft.clone();
-                        ui.horizontal_wrapped(|ui|{
-                            let conflict=self.inspector_drafts.conflict(&name);
-                            if conflict{ui.colored_label(Color32::LIGHT_RED,"Source changed. Discard this draft before editing the new version.");}
-                            if ui.add_enabled(!conflict,egui::Button::new("Apply fields")).clicked()
-                                && self.inspector_drafts.changed(&name,&self.component_drafts)
-                            {
-                                apply_component_with_defaults(object,prefab,&name,value,Some(&schema.defaults));
-                                let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));
-                                changes.fields.push((name.clone(), Some(accepted)));
-                            }
-                            if ui.button("Discard fields").clicked(){let current=entity.components.get(&name).cloned();self.inspector_drafts.accept(&name,current,&mut self.component_drafts);}
-                            if prefab.is_some_and(|prefab|prefab.components.contains_key(&name)){
-                                if ui.button("Inherit defaults").clicked() {
-                                    reset_component(object,prefab,&name);
-                                    let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));
-                                    changes.fields.push((name.clone(), Some(accepted)));
-                                }
-                            } else if ui.button("Remove component").clicked() {
-                                reset_component(object,prefab,&name);
-                                changes.fields.push((name.clone(), None));
-                            }
-                        });
-                        ui.small(if self.inspector_drafts.changed(&name,&self.component_drafts){"Local draft · not yet applied"}else{"Fields match authored values"});
-                    });});}
-                    egui::ComboBox::from_id_salt("add-game-component").selected_text("+ Component from active modules").show_ui(ui,|ui|{
-                        for name in active{if let Some(schema)=schemas.schema(name)&&!self.component_drafts.contains_key(name)&&ui.button(&schema.label).clicked(){self.component_drafts.insert(name.clone(),schema.defaults.clone());}}
-                    });
-                    let hidden=entity.components.keys().filter(|name|!active.contains(*name)||schemas.schema(name).is_none()).count();if hidden>0{ui.label(format!("{hidden} inactive or unknown component records preserved; see Advanced"));}
-                    ui.collapsing("Advanced: components / overrides / references",|ui|{
-                        if self.inspector_drafts.raw_conflict(){ui.colored_label(Color32::LIGHT_RED,"Authored data changed; discard the raw draft before applying another version.");}
-                        ui.add(egui::TextEdit::multiline(&mut self.advanced).code_editor().desired_rows(12).desired_width(f32::INFINITY));
-                        if ui.add_enabled(!self.inspector_drafts.raw_conflict(),egui::Button::new("Apply raw JSON")).clicked() {
-                            match apply_raw_object(object,&self.advanced) {
-                                Ok(()) => changes.raw = true,
-                                Err(error) => self.error = Some(error),
-                            }
-                        }
-                    });
-                });
-                if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,manifest,object,prefab,!self.play_session);}
-                if active.contains("mesh"){self.animation_ui(ui,manifest,object,prefab,&composition.animation);}
-                ui.add_enabled_ui(!self.play_session,|ui|{ui.horizontal_wrapped(|ui|{ui.label("New linked template");ui.text_edit_singleline(&mut self.template_name);});});
-                if edited != scene.objects[index] {
-                    game.to_mut().scenes.get_mut(&self.scene).unwrap().objects[index] = edited;
-                }
-                if ui.add_enabled(!self.play_session, egui::Button::new("Create template from selected")).clicked() {
-                    match create_template(game.to_mut(), &self.scene, entity, &self.template_name) {
-                        Ok(_) => self.template_name.clear(),
-                        Err(error) => self.error = Some(error),
-                    }
-                }
-                if let Some(name) = game.scenes[&self.scene].objects[index].prefab.as_ref()
-                    && let Some(template) = game.prefabs.get(name)
-                    && let Some(replacement) = self.linked_template_ui(ui, name, template, schemas, &fields)
-                {
-                    let key = name.clone();
-                    game.to_mut().prefabs.insert(key, replacement);
-                }
-            }
-        });
-        // A formatting-only Apply or a reset to the inherited value can be
-        // accepted without creating a new authored revision.
-        let applied = changes.raw || !changes.fields.is_empty();
-        match game {
-            std::borrow::Cow::Borrowed(_) if !applied => None,
-            std::borrow::Cow::Owned(ref value) if !applied && value == original => None,
-            candidate => Some((candidate.into_owned(), changes)),
-        }
-    }
-
-    fn linked_template_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        name: &str,
-        template: &Prefab,
-        schemas: &ComponentRegistry,
-        fields: &ComponentEditorContext<'_>,
-    ) -> Option<Prefab> {
-        let mut replacement = None;
-        ui.collapsing(format!("Linked template source: {name}"), |ui| {
-            let mut draft = self
-                .template_drafts
-                .remove(name)
-                .filter(|draft| draft.value != *template)
-                .unwrap_or_else(|| TemplateDraft {
-                    base: template.clone(),
-                    value: template.clone(),
-                });
-            let conflict = draft.base != *template;
-            if conflict {
-                ui.colored_label(Color32::LIGHT_RED, "Template source changed. Discard Inspector drafts before editing the new version.");
-            }
-            ui.add_enabled_ui(!self.play_session && !conflict, |ui| {
-                ui.color_edit_button_srgba_unmultiplied(&mut draft.value.color);
-                let attached = draft.value.components.keys().cloned().collect::<BTreeSet<_>>();
-                for (component, value) in &mut draft.value.components {
-                    if fields.components.contains(component) && let Some(schema) = schemas.schema(component) {
-                        ui.push_id((name, component), |ui| {
-                            ui.collapsing(&schema.label, |ui| {
-                                let mut edited = schemas.resolve_component(component, value);
-                                if component_editor(ui, schema, &mut edited, &attached, fields) {
-                                    schemas.apply_component_edits(component, value, &edited);
-                                }
-                            });
-                        });
-                    }
-                }
-                if ui.add_enabled(draft.value != draft.base, egui::Button::new("Apply template defaults to instances")).clicked() {
-                    replacement = Some(draft.value.clone());
-                }
-            });
-            // The editor still has to validate and publish this candidate. Keep
-            // the draft until the authored template actually accepts its value.
-            if draft.value != draft.base {
-                self.template_drafts.insert(name.to_owned(), draft);
-            }
-        });
-        replacement
-    }
 
     pub fn set_animation_context(&mut self, root: &Path, selection_enabled: bool) {
         if self
@@ -2874,8 +2496,9 @@ impl GameWorkbench {
                 ui.label("Drag a model or texture from Assets here to assign it to the object.");
             })
             .response;
-        if let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
-            && enabled
+        if enabled
+            && ui.is_enabled()
+            && let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
         {
             let result = manifest
                 .resolve_reference(&payload.reference)
@@ -3631,7 +3254,8 @@ fn reference_editor(
                 })
                 .inner
                 .response;
-            if let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
+            if ui.is_enabled()
+                && let Some(payload) = response.dnd_release_payload::<crate::assets_ui::AssetDrag>()
                 && choices
                     .iter()
                     .any(|(reference, _)| reference == &payload.reference)
@@ -5623,7 +5247,7 @@ mod tests {
                 output.textures_delta.clear();
                 assert!(!output.shapes.is_empty());
                 assert!(workbench.error.is_none(), "{:?}", workbench.error);
-                let cache = workbench.inspector_cache.as_ref().unwrap();
+                let cache = workbench.inspector.cache.as_ref().unwrap();
                 assert_eq!(cache.selected, Some(1));
                 assert_eq!(cache.scene, "empty");
                 Arc::clone(&cache.prepared)
@@ -5668,12 +5292,13 @@ mod tests {
             })
             .textures_delta
             .clear();
-            Arc::clone(&workbench.inspector_cache.as_ref().unwrap().prepared)
+            Arc::clone(&workbench.inspector.cache.as_ref().unwrap().prepared)
         };
         let before = draw(&mut workbench, &document, 0);
+        assert!(before.1.has_raw_object());
         assert!(Arc::ptr_eq(&before, &draw(&mut workbench, &document, 0)));
-        workbench.advanced.push(' ');
-        let draft = workbench.advanced.clone();
+        workbench.inspector.advanced.push(' ');
+        let draft = workbench.inspector.advanced.clone();
         let mut changed = document.clone();
         changed
             .game
@@ -5687,21 +5312,21 @@ mod tests {
             .insert("opaque".into(), json!({ "extra": null }));
         let after = draw(&mut workbench, &changed, 1);
         assert!(!Arc::ptr_eq(&before, &after));
-        assert_eq!(workbench.advanced, draft);
-        assert!(workbench.inspector_drafts.raw_conflict());
+        assert_eq!(workbench.inspector.advanced, draft);
+        assert!(workbench.inspector.drafts.raw_conflict());
         workbench.discard_inspector_drafts();
         assert!(Arc::ptr_eq(&after, &draw(&mut workbench, &changed, 1)));
-        assert!(workbench.advanced.contains("opaque"));
+        assert!(workbench.inspector.advanced.contains("opaque"));
 
         // The same scene and object IDs can survive Undo or a project change.
         std::mem::swap(&mut document, &mut changed);
         draw(&mut workbench, &changed, 2);
-        assert!(!workbench.advanced.contains("opaque"));
+        assert!(!workbench.inspector.advanced.contains("opaque"));
         draw(&mut workbench, &document, 3);
-        assert!(workbench.advanced.contains("opaque"));
+        assert!(workbench.inspector.advanced.contains("opaque"));
         workbench.select(None);
         let no_selection = draw(&mut workbench, &document, 3);
-        assert!(no_selection.1.raw.is_none());
+        assert!(!no_selection.1.has_raw_object());
     }
 
     #[test]
@@ -5730,7 +5355,7 @@ mod tests {
         workbench.set_engine_context(None, &root);
         workbench.scene = "empty".into();
         workbench.select(Some(1));
-        workbench.template_drafts.insert(
+        workbench.inspector.template_drafts.insert(
             "linked".into(),
             TemplateDraft {
                 base,
@@ -5800,9 +5425,9 @@ mod tests {
         assert_eq!(candidate, expected);
         assert_eq!(document.game.as_ref().unwrap(), &original);
         workbench.reconcile_template_drafts(document.game.as_ref());
-        assert_eq!(workbench.template_drafts["linked"].value, changed);
+        assert_eq!(workbench.inspector.template_drafts["linked"].value, changed);
         workbench.reconcile_template_drafts(Some(&candidate));
-        assert!(workbench.template_drafts.is_empty());
+        assert!(workbench.inspector.template_drafts.is_empty());
     }
 
     #[test]
@@ -5864,7 +5489,11 @@ mod tests {
             .expect("source component has the ordinary Apply fields action");
         output.drop_without_applying_deltas();
         set_component_field(
-            workbench.component_drafts.get_mut("example.spin").unwrap(),
+            workbench
+                .inspector
+                .component_drafts
+                .get_mut("example.spin")
+                .unwrap(),
             "speed",
             json!(3.),
         )
@@ -5985,8 +5614,16 @@ mod tests {
         };
         frame(&mut workbench, &mut document, vec![]).drop_without_applying_deltas();
         assert!(workbench.error.is_none(), "{:?}", workbench.error);
-        workbench.component_drafts.get_mut("example.other").unwrap()["speed"] = json!(7.);
-        workbench.component_drafts.get_mut("example.stats").unwrap()["speed"] = json!(9.);
+        workbench
+            .inspector
+            .component_drafts
+            .get_mut("example.other")
+            .unwrap()["speed"] = json!(7.);
+        workbench
+            .inspector
+            .component_drafts
+            .get_mut("example.stats")
+            .unwrap()["speed"] = json!(9.);
         let output = frame(&mut workbench, &mut document, vec![]);
         let point = output
             .shapes
@@ -6022,14 +5659,268 @@ mod tests {
         );
         workbench.select(Some(2));
         frame(&mut workbench, &mut document, vec![]).drop_without_applying_deltas();
-        assert_eq!(workbench.component_drafts["example.stats"]["speed"], 2.);
+        assert_eq!(
+            workbench.inspector.component_drafts["example.stats"]["speed"],
+            2.
+        );
         workbench.select(Some(1));
         frame(&mut workbench, &mut document, vec![]).drop_without_applying_deltas();
-        assert_eq!(workbench.component_drafts["example.stats"]["speed"], 9.);
+        assert_eq!(
+            workbench.inspector.component_drafts["example.stats"]["speed"],
+            9.
+        );
         assert!(workbench.has_inspector_drafts());
         workbench.discard_inspector_drafts();
         frame(&mut workbench, &mut document, vec![]).drop_without_applying_deltas();
-        assert_eq!(workbench.component_drafts["example.stats"]["speed"], 2.);
+        assert_eq!(
+            workbench.inspector.component_drafts["example.stats"]["speed"],
+            2.
+        );
+    }
+
+    #[test]
+    fn inspector_islands_labels_and_bottom_drafts_preserve_authored_data() {
+        let composition = source_composition();
+        let mut document = source_document();
+        let original = document.clone();
+        let mut workbench = GameWorkbench::default();
+        workbench.scene = "empty".into();
+        workbench.select(Some(1));
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        ctx.enable_accesskit();
+        let mut labels = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(440., 700.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(!workbench.inspector_ui_with_composition(
+                        ui,
+                        &mut document,
+                        &composition
+                    ));
+                },
+            );
+            labels = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let update = output.platform_output.accesskit_update.as_ref().unwrap();
+            for (label, role) in [
+                ("Parent", egui::accesskit::Role::ComboBox),
+                ("Color", egui::accesskit::Role::ColorWell),
+                ("Template", egui::accesskit::Role::ComboBox),
+            ] {
+                let label_id = update
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Label && node.value() == Some(label)
+                    })
+                    .unwrap()
+                    .0;
+                assert!(
+                    update
+                        .nodes
+                        .iter()
+                        .any(|(_, node)| node.role() == role
+                            && node.labelled_by().contains(&label_id)),
+                    "Missing accessible {label} relation"
+                );
+            }
+            output.drop_without_applying_deltas();
+        }
+        for label in [
+            "Object",
+            "Transform",
+            "Parent",
+            "Color",
+            "Template",
+            "Components",
+            "Inspector drafts · none",
+        ] {
+            assert!(
+                labels.iter().any(|(text, _)| text == label),
+                "Missing {label}: {labels:?}"
+            );
+        }
+        let object_y = labels
+            .iter()
+            .find(|(text, _)| text == "Object")
+            .unwrap()
+            .1
+            .y;
+        let footer_y = labels
+            .iter()
+            .find(|(text, _)| text == "Inspector drafts · none")
+            .unwrap()
+            .1
+            .y;
+        assert!(footer_y > object_y && footer_y < 700.);
+        assert_eq!(document, original);
+    }
+
+    #[test]
+    fn inspector_transform_rows_align_and_keep_drag_edits_and_axis_marks() {
+        for width in [120., 240., 436., 720.] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut transform = module_engine_core::Transform::default();
+            let mut rows = Vec::new();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(0.),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    for (name, values) in ComponentRegistry::TRANSFORM.fields_mut(&mut transform) {
+                        rows.push(inspector_panel::transform_row(ui, name, values));
+                    }
+                },
+            );
+            for color in [
+                egui::Color32::from_rgb(0xE0, 0x6C, 0x6C),
+                egui::Color32::from_rgb(0x7C, 0xC4, 0x7C),
+                egui::Color32::from_rgb(0x6C, 0xA6, 0xE0),
+            ] {
+                assert!(output.shapes.iter().any(
+                    |shape| matches!(&shape.shape,egui::Shape::Rect(rect) if rect.fill==color)
+                ));
+            }
+            output.drop_without_applying_deltas();
+            for row in &rows {
+                for control in row {
+                    assert!(control.rect.right() <= width + 0.1);
+                }
+                assert!(!row[0].rect.intersects(row[1].rect));
+                assert!(!row[1].rect.intersects(row[2].rect));
+                assert!((row[0].rect.left() - rows[0][0].rect.left()).abs() < 0.1);
+            }
+            if width >= 360. {
+                assert!(
+                    rows.last().unwrap()[2].rect.bottom() < 140.,
+                    "oversized transform at width {width}"
+                );
+            }
+            let at = rows[0][0].rect.center();
+            for (time, events) in [
+                (
+                    0.1,
+                    vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                ),
+                (
+                    0.2,
+                    vec![egui::Event::PointerMoved(at + egui::vec2(30., 0.))],
+                ),
+                (
+                    0.3,
+                    vec![egui::Event::PointerButton {
+                        pos: at + egui::vec2(30., 0.),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    }],
+                ),
+            ] {
+                ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        events,
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        for (name, values) in
+                            ComponentRegistry::TRANSFORM.fields_mut(&mut transform)
+                        {
+                            let _ = inspector_panel::transform_row(ui, name, values);
+                        }
+                    },
+                )
+                .drop_without_applying_deltas();
+            }
+            assert!(transform.translation[0] > 0.);
+            assert_eq!(transform.translation[1..], [0., 0.]);
+        }
+    }
+    #[test]
+    fn inspector_short_panel_scrolls_to_the_last_action_without_changing_authored_data() {
+        let composition = source_composition();
+        let mut document = source_document();
+        let original = document.clone();
+        let mut workbench = GameWorkbench::default();
+        workbench.scene = "empty".into();
+        workbench.select(Some(1));
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let mut last_visible = false;
+        for step in 0..8 {
+            let events = if step == 2 {
+                vec![
+                    egui::Event::PointerMoved(egui::pos2(150., 100.)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        delta: egui::vec2(0., -10000.),
+                        modifiers: Default::default(),
+                    },
+                ]
+            } else {
+                vec![]
+            };
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(step as f64 * 0.2),
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300., 300.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    workbench.inspector_ui_with_composition(ui, &mut document, &composition);
+                },
+            );
+            if step >= 3 {
+                last_visible |= output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text)
+                        if text.galley.text() == "Create template from selected"
+                        && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
+                });
+            }
+            output.drop_without_applying_deltas();
+        }
+        assert!(
+            last_visible,
+            "The last Inspector action must be reachable by wheel"
+        );
+        assert_eq!(document, original);
     }
 
     #[test]
@@ -6301,7 +6192,7 @@ mod tests {
             };
             let output = frame(&mut workbench, &mut document, vec![]);
             assert!(workbench.error.is_none(), "{:?}", workbench.error);
-            let draft = &workbench.component_drafts[component];
+            let draft = &workbench.inspector.component_drafts[component];
             assert_eq!(draft["stats"], json!({"speed":2.,"weight":3.}));
             assert_eq!(
                 draft["slots"],
@@ -6321,25 +6212,39 @@ mod tests {
             output.drop_without_applying_deltas();
             if matches!(change, "default-leaf" | "local-aggregate") {
                 set_component_field(
-                    workbench.component_drafts.get_mut(component).unwrap(),
+                    workbench
+                        .inspector
+                        .component_drafts
+                        .get_mut(component)
+                        .unwrap(),
                     "stats.weight",
                     json!(4.),
                 )
                 .unwrap();
             }
             if change == "local-aggregate" {
-                workbench.component_drafts.get_mut(component).unwrap()["stats"]["note"] =
-                    json!({"keep":[7,8]});
+                workbench
+                    .inspector
+                    .component_drafts
+                    .get_mut(component)
+                    .unwrap()["stats"]["note"] = json!({"keep":[7,8]});
             }
             if change == "array-local-aggregate" {
                 // A leaf at index 1 used to build [null, {"note": null}] locally,
                 // replacing the inherited array and losing all its siblings.
-                workbench.component_drafts.get_mut(component).unwrap()["slots"][1]["note"] =
-                    Value::Null;
+                workbench
+                    .inspector
+                    .component_drafts
+                    .get_mut(component)
+                    .unwrap()["slots"][1]["note"] = Value::Null;
             }
             if change == "valid-null" {
                 set_component_field(
-                    workbench.component_drafts.get_mut(component).unwrap(),
+                    workbench
+                        .inspector
+                        .component_drafts
+                        .get_mut(component)
+                        .unwrap(),
                     "target",
                     Value::Null,
                 )
@@ -7117,7 +7022,13 @@ mod tests {
             })
             .expect("ordinary Inspector Apply button");
         output.drop_without_applying_deltas();
-        edit(workbench.component_drafts.get_mut(component).unwrap());
+        edit(
+            workbench
+                .inspector
+                .component_drafts
+                .get_mut(component)
+                .unwrap(),
+        );
         for pressed in [true, false] {
             frame(
                 &mut workbench,
@@ -7305,7 +7216,8 @@ mod tests {
                         })
                         .expect("ordinary Inspector action");
                     output.drop_without_applying_deltas();
-                    workbench.component_drafts.get_mut("foo").unwrap()["value"] = json!(3.);
+                    workbench.inspector.component_drafts.get_mut("foo").unwrap()["value"] =
+                        json!(3.);
                     for pressed in [true, false] {
                         frame(
                             &mut workbench,
@@ -7438,6 +7350,97 @@ mod tests {
                 .any(|key| key.starts_with("example.stats."))
         );
         assert_eq!(object.components["future.archive"], json!({"keep":[9,8,7]}));
+    }
+
+    #[test]
+    fn inspector_only_accepts_asset_releases_on_enabled_targets() {
+        use crate::assets_ui::{AssetDrag, AssetKind};
+
+        let mut manifest = module_engine_project::AssetManifest::default();
+        manifest.assets.insert(
+            "portrait".into(),
+            module_engine_project::AssetEntry {
+                path: "assets/portrait.png".into(),
+                sha256: "hash".into(),
+                dependencies: vec![],
+            },
+        );
+        let field = source_schema()
+            .fields
+            .into_iter()
+            .find(|field| matches!(field.value_type, PropertyType::AssetReference { .. }))
+            .unwrap();
+        let empty = BTreeSet::new();
+        let context = ComponentEditorContext {
+            modules: &empty,
+            components: &empty,
+            entities: &[],
+            manifest: &manifest,
+        };
+        for reference_field in [false, true] {
+            for blocked in [false, true] {
+                let ctx = egui::Context::default();
+                let mut workbench = GameWorkbench::default();
+                let mut object = source_document().game.unwrap().scenes["empty"].objects[0].clone();
+                let original = object.clone();
+                let mut value = Value::Null;
+                let mut point = egui::Pos2::ZERO;
+                for frame in 0..3 {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(460., 320.),
+                        )),
+                        ..Default::default()
+                    };
+                    if frame == 2 {
+                        egui::DragAndDrop::set_payload(
+                            &ctx,
+                            AssetDrag {
+                                id: "portrait".into(),
+                                reference: "asset://portrait".into(),
+                                path: "assets/portrait.png".into(),
+                                kind: AssetKind::Texture,
+                            },
+                        );
+                    }
+                    if frame > 0 {
+                        input.events.push(egui::Event::PointerMoved(point));
+                        input.events.push(egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed: frame == 1,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                    }
+                    let output = ctx.run_ui(input, |ui| {
+                        if blocked && frame == 2 {
+                            ui.disable();
+                        }
+                        if reference_field {
+                            reference_editor(ui, &field, &mut value, &context).unwrap();
+                        } else {
+                            workbench.asset_ui(ui, &manifest, &mut object, None, true);
+                        }
+                        point = ui.min_rect().left_center() + egui::vec2(6., 0.);
+                    });
+                    output.drop_without_applying_deltas();
+                }
+                if blocked || reference_field {
+                    assert_eq!(object, original);
+                } else {
+                    assert_eq!(
+                        object.components["material"]["base_color_texture"],
+                        json!("asset://portrait")
+                    );
+                }
+                if blocked || !reference_field {
+                    assert_eq!(value, Value::Null);
+                } else {
+                    assert_eq!(value, json!("asset://portrait"));
+                }
+            }
+        }
     }
 
     #[test]

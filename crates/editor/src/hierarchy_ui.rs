@@ -111,34 +111,80 @@ impl GameWorkbench {
             return None;
         };
         self.normalize_selection(game);
-        let scene = &game.scenes[&self.scene];
+        let output = self
+            .hierarchy
+            .draw(ui, game, &self.scene, self.selected, !self.play_session);
+        if let Some(id) = output.selection {
+            self.select(Some(id));
+        }
+        output.action
+    }
+}
+
+/// Drawing receives authored data by reference and returns intentions to the host.
+struct HierarchyOutput {
+    selection: Option<u64>,
+    action: Option<HierarchyAction>,
+}
+
+impl HierarchyState {
+    #[cfg(feature = "verification")]
+    pub(super) fn verification_visible_ids(
+        &self,
+        game: &GameProject,
+        scene_id: &str,
+    ) -> BTreeSet<u64> {
+        let Some(scene) = game.scenes.get(scene_id) else {
+            return BTreeSet::new();
+        };
+        let collapsed = self
+            .collapsed
+            .iter()
+            .filter(|(scene, _)| scene == scene_id)
+            .map(|(_, id)| *id)
+            .collect();
+        visible_rows(scene, &self.search, &collapsed)
+            .into_iter()
+            .map(|(index, _)| scene.objects[index].object.id)
+            .collect()
+    }
+
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        game: &GameProject,
+        scene_id: &str,
+        mut selected: Option<u64>,
+        editable: bool,
+    ) -> HierarchyOutput {
+        let scene = &game.scenes[scene_id];
+        let mut selection = None;
         let mut action = None;
-        let editable = !self.play_session;
         let compact = ui.available_height() < 180.;
         #[cfg(test)]
-        self.hierarchy.targets.clear();
+        self.targets.clear();
         let name = if scene.name.is_empty() {
-            &self.scene
+            scene_id
         } else {
             &scene.name
         };
-        let caption = if compact && !self.hierarchy.search.trim().is_empty() {
+        let caption = if compact && !self.search.trim().is_empty() {
             format!("{name} · filtered")
         } else {
-            name.clone()
+            name.to_owned()
         };
         ui.horizontal(|ui| {
             let width=(ui.available_width()-42.).max(64.);
-            let mut selected=self.scene.clone();
+            let mut chosen_scene=scene_id.to_owned();
             egui::ComboBox::from_id_salt("hierarchy-scene")
                 .width(width).selected_text(caption)
                 .show_ui(ui,|ui| { for (id,s) in &game.scenes {
-                    ui.add_enabled_ui(editable,|ui|{ui.selectable_value(&mut selected,id.clone(),if s.name.is_empty(){id}else{&s.name});});
-                }}).response.on_hover_text(format!("Scene ID: {}\n{}",self.scene,game.scene_assets.get(&self.scene).map_or("Embedded scene — File → Scene can convert it to a file",|b|b.path.as_str())));
-            if selected!=self.scene { action=Some(HierarchyAction::Open(selected)); }
+                    ui.add_enabled_ui(editable,|ui|{ui.selectable_value(&mut chosen_scene,id.clone(),if s.name.is_empty(){id}else{&s.name});});
+                }}).response.on_hover_text(format!("Scene ID: {}\n{}",scene_id,game.scene_assets.get(scene_id).map_or("Embedded scene — File → Scene can convert it to a file",|b|b.path.as_str())));
+            if chosen_scene!=scene_id { action=Some(HierarchyAction::Open(chosen_scene)); }
             ui.menu_button("…",|ui| {
                 if compact {
-                    ui.add(egui::TextEdit::singleline(&mut self.hierarchy.search).hint_text("Search objects").desired_width(220.));
+                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search objects").desired_width(220.));
                     if ui.add_enabled(editable,egui::Button::new("Add object")).clicked(){action=Some(HierarchyAction::Add);ui.close();}
                     ui.separator();
                 }
@@ -146,10 +192,10 @@ impl GameWorkbench {
                     ("New scene…",SceneMenuAction::New,true),
                     ("Duplicate scene…",SceneMenuAction::Duplicate,true),
                     ("Show in Assets",SceneMenuAction::Reveal,!game.scene_assets.is_empty()),
-                    ("Set as entry",SceneMenuAction::SetEntry,game.entry_scene!=self.scene),
+                    ("Set as entry",SceneMenuAction::SetEntry,game.entry_scene!=scene_id),
                     ("Rename scene…",SceneMenuAction::Rename,!game.scene_assets.is_empty()),
                     ("Move scene file…",SceneMenuAction::Move,!game.scene_assets.is_empty()),
-                    ("Delete scene…",SceneMenuAction::Delete,!game.scene_assets.is_empty()&&game.entry_scene!=self.scene),
+                    ("Delete scene…",SceneMenuAction::Delete,!game.scene_assets.is_empty()&&game.entry_scene!=scene_id),
                     ("Convert embedded scenes to files…",SceneMenuAction::Convert,game.scene_assets.is_empty()),
                 ] { if ui.add_enabled(editable&&allowed,egui::Button::new(label)).on_disabled_hover_text("Stop Play; file actions require external scenes, and the entry scene cannot be deleted.").clicked(){action=Some(HierarchyAction::SceneMenu(command));ui.close();} }
             }).response.on_hover_text(if compact{"Scene actions, object search and Add object"}else{"Scene file actions"});
@@ -157,7 +203,7 @@ impl GameWorkbench {
         if !compact {
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.hierarchy.search)
+                    egui::TextEdit::singleline(&mut self.search)
                         .hint_text("Search objects")
                         .desired_width((ui.available_width() - 40.).max(40.)),
                 );
@@ -171,7 +217,7 @@ impl GameWorkbench {
                 egui::RichText::new(format!(
                     "{} objects{}",
                     scene.objects.len(),
-                    if game.entry_scene == self.scene {
+                    if game.entry_scene == scene_id {
                         " · Entry scene"
                     } else {
                         ""
@@ -182,13 +228,12 @@ impl GameWorkbench {
             );
         }
         let collapsed = self
-            .hierarchy
             .collapsed
             .iter()
-            .filter(|(s, _)| s == &self.scene)
+            .filter(|(s, _)| s == scene_id)
             .map(|(_, id)| *id)
             .collect();
-        let rows = visible_rows(scene, &self.hierarchy.search, &collapsed);
+        let rows = visible_rows(scene, &self.search, &collapsed);
         let parents: BTreeSet<_> = scene
             .objects
             .iter()
@@ -197,83 +242,69 @@ impl GameWorkbench {
         ui.spacing_mut().item_spacing.y = 0.;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show_rows(ui, 28., rows.len(), |ui, range| {
+            .show_rows(ui, editor_ui::LIST_ROW_HEIGHT, rows.len(), |ui, range| {
                 for row in range {
                     let (index, depth) = rows[row];
                     let object = &scene.objects[index];
                     let id = object.object.id;
-                    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 28.));
+                    let (_, row_rect) = ui.allocate_space(egui::vec2(
+                        ui.available_width(),
+                        editor_ui::LIST_ROW_HEIGHT,
+                    ));
+                    let rect = row_rect.shrink2(egui::vec2(editor_ui::LIST_ROW_SIDE_MARGIN, 0.));
                     let response = ui.interact(
                         rect,
-                        ui.id().with(("hierarchy-object", &self.scene, id)),
+                        ui.id().with(("hierarchy-object", scene_id, id)),
                         egui::Sense::click(),
                     );
                     #[cfg(test)]
-                    self.hierarchy.targets.insert(id, rect);
+                    self.targets.insert(id, rect);
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::WidgetType::SelectableLabel,
                             true,
-                            self.selected == Some(id),
+                            selected == Some(id),
                             object_label(object),
                         )
                     });
-                    if self.selected == Some(id) {
-                        ui.painter()
-                            .rect_filled(rect, 3., ui.visuals().selection.bg_fill);
-                        ui.painter().line_segment(
-                            [
-                                rect.left_top() + egui::vec2(1., 3.),
-                                rect.left_bottom() - egui::vec2(-1., 3.),
-                            ],
-                            egui::Stroke::new(2., editor_ui::ACCENT),
-                        );
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 3., editor_ui::RAISED);
-                    }
-                    if response.has_focus() {
-                        ui.painter().rect_stroke(
-                            rect.shrink(1.),
-                            3.,
-                            egui::Stroke::new(1., editor_ui::ACCENT),
-                            egui::StrokeKind::Inside,
+                    if row % 2 == 1 {
+                        ui.painter().rect_filled(
+                            rect,
+                            editor_ui::CONTROL_RADIUS,
+                            editor_ui::RAISED,
                         );
                     }
+                    crate::app::ui_kit::list_row(ui, &response, selected == Some(id));
                     let indent = (depth as f32 * 16.).min((rect.width() - 120.).max(0.));
                     let disclosure = egui::Rect::from_min_size(
-                        rect.min + egui::vec2(indent, 4.),
+                        rect.min + egui::vec2(indent, 3.),
                         egui::vec2(20., 20.),
                     );
                     let has_children = parents.contains(&id);
-                    if has_children {
-                        let center = disclosure.center();
-                        let points =
-                            if collapsed.contains(&id) && self.hierarchy.search.trim().is_empty() {
-                                vec![
-                                    center + egui::vec2(-2., -4.),
-                                    center + egui::vec2(3., 0.),
-                                    center + egui::vec2(-2., 4.),
-                                ]
-                            } else {
-                                vec![
-                                    center + egui::vec2(-4., -2.),
-                                    center + egui::vec2(4., -2.),
-                                    center + egui::vec2(0., 3.),
-                                ]
-                            };
-                        ui.painter().add(egui::Shape::convex_polygon(
-                            points,
-                            editor_ui::SECONDARY,
-                            egui::Stroke::NONE,
-                        ));
-                    }
+                    let icon = if !has_children {
+                        editor_ui::Icon::Object
+                    } else if collapsed.contains(&id) && self.search.trim().is_empty() {
+                        editor_ui::Icon::ChevronRight
+                    } else {
+                        editor_ui::Icon::ChevronDown
+                    };
+                    editor_ui::paint_icon(
+                        ui.painter(),
+                        disclosure,
+                        icon,
+                        if has_children {
+                            editor_ui::SECONDARY
+                        } else {
+                            editor_ui::ICON_OBJECT
+                        },
+                    );
                     let text_rect = egui::Rect::from_min_max(
                         disclosure.right_top() + egui::vec2(4., -4.),
                         rect.right_bottom() - egui::vec2(8., 0.),
                     );
                     let mut job = egui::text::LayoutJob::simple_singleline(
                         object_label(object),
-                        egui::FontId::proportional(14.),
+                        egui::TextStyle::Body.resolve(ui.style()),
                         editor_ui::TEXT,
                     );
                     job.wrap.max_width = text_rect.width();
@@ -292,15 +323,16 @@ impl GameWorkbench {
                                 .interact_pointer_pos()
                                 .is_some_and(|p| disclosure.contains(p))
                         {
-                            let key = (self.scene.clone(), id);
-                            if !self.hierarchy.collapsed.remove(&key) {
-                                self.hierarchy.collapsed.insert(key);
+                            let key = (scene_id.to_owned(), id);
+                            if !self.collapsed.remove(&key) {
+                                self.collapsed.insert(key);
                             }
                         } else {
-                            self.select(Some(id));
+                            selected = Some(id);
+                            selection = Some(id);
                         }
                     }
-                    if response.has_focus() && editable && self.selected == Some(id) {
+                    if response.has_focus() && editable && selected == Some(id) {
                         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2)) {
                             action = Some(HierarchyAction::Rename(id));
                         }
@@ -314,7 +346,8 @@ impl GameWorkbench {
                             .add_enabled(editable, egui::Button::new("Rename…").shortcut_text("F2"))
                             .clicked()
                         {
-                            self.select(Some(id));
+                            selected = Some(id);
+                            selection = Some(id);
                             action = Some(HierarchyAction::Rename(id));
                             ui.close();
                         }
@@ -326,7 +359,8 @@ impl GameWorkbench {
                             )
                             .clicked()
                         {
-                            self.select(Some(id));
+                            selected = Some(id);
+                            selection = Some(id);
                             action = Some(HierarchyAction::Delete(id));
                             ui.close();
                         }
@@ -360,13 +394,72 @@ impl GameWorkbench {
                 "No matching objects. Clear the search to show the scene."
             });
         }
-        action
+        HierarchyOutput { selection, action }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "verification")]
+    #[test]
+    fn verification_inspector_ignores_hidden_and_deleted_authored_objects() {
+        let mut document = crate::game_host::demo_document();
+        let game = document.game.as_mut().unwrap();
+        let scene_id = game.entry_scene.clone();
+        let scene = game.scenes.get_mut(&scene_id).unwrap();
+        scene.objects = [(1, None), (2, Some(1)), (3, None)]
+            .into_iter()
+            .map(|(id, parent)| {
+                AuthoredObject::new(WorldObject {
+                    id,
+                    parent,
+                    transform: Transform::default(),
+                    color: [255; 4],
+                })
+            })
+            .collect();
+        let mut workbench = GameWorkbench::default();
+        workbench.scene = scene_id.clone();
+        workbench.selected = Some(2);
+        workbench.hierarchy.collapsed.insert((scene_id.clone(), 1));
+        let before = document.clone();
+        assert_eq!(
+            workbench
+                .verification_select_inspector_object(&document)
+                .unwrap(),
+            1
+        );
+        assert_eq!(document, before);
+        let scene = document
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut(&scene_id)
+            .unwrap();
+        scene.objects.retain(|object| object.object.id != 1);
+        scene.objects[0].object.parent = None;
+        assert_eq!(
+            workbench
+                .verification_select_inspector_object(&document)
+                .unwrap(),
+            2
+        );
+        workbench.hierarchy.search = "missing-object".into();
+        assert!(
+            workbench
+                .verification_select_inspector_object(&document)
+                .is_err()
+        );
+        assert!(
+            !document.game.as_ref().unwrap().scenes[&scene_id]
+                .objects
+                .iter()
+                .any(|object| object.object.id == 1)
+        );
+    }
+
     #[test]
     fn filter_retains_ancestors_and_temporarily_reveals_collapsed_matches() {
         let mut scene = AuthoredScene::default();

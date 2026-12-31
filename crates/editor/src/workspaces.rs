@@ -150,7 +150,7 @@ impl Editor {
                 panes: saved
                     .panes
                     .into_iter()
-                    .map(|(id, s)| (id, PaneMemory::new(s, &self.document)))
+                    .map(|(id, s)| (id, PaneMemory::restored(s, &self.document)))
                     .collect(),
                 navigation: Default::default(),
                 library_graph: None,
@@ -435,18 +435,12 @@ impl Editor {
                             if kind == WorkspaceKind::Engine && !self.can_author_engine() {
                                 continue;
                             }
-                            let response = ui.add_sized(
-                                [88., editor_ui::COMPACT_CONTROL_SIZE],
-                                egui::Button::new(label)
-                                    .frame(false)
-                                    .selected(active.is_none() && self.workspace == kind),
+                            let response = super::ui_kit::workspace_tab(
+                                ui,
+                                label,
+                                egui::vec2(88., editor_ui::WORKSPACE_TAB_HEIGHT),
+                                active.is_none() && self.workspace == kind,
                             );
-                            if active.is_none() && self.workspace == kind {
-                                ui.painter().line_segment(
-                                    [response.rect.left_bottom(), response.rect.right_bottom()],
-                                    egui::Stroke::new(2., super::editor_ui::ACCENT),
-                                );
-                            }
                             if response.clicked() {
                                 select = Some((kind, None));
                             }
@@ -458,24 +452,16 @@ impl Editor {
                             });
                         }
                         for (id, name, kind) in &entries {
-                            let response = ui
-                                .add_sized(
-                                    [
-                                        (name.chars().count() * 7 + 24).clamp(88, 180) as f32,
-                                        editor_ui::COMPACT_CONTROL_SIZE,
-                                    ],
-                                    egui::Button::new(name)
-                                        .truncate()
-                                        .frame(false)
-                                        .selected(active == Some(*id)),
-                                )
-                                .on_hover_text(name);
-                            if active == Some(*id) {
-                                ui.painter().line_segment(
-                                    [response.rect.left_bottom(), response.rect.right_bottom()],
-                                    egui::Stroke::new(2., super::editor_ui::ACCENT),
-                                );
-                            }
+                            let response = super::ui_kit::workspace_tab(
+                                ui,
+                                name,
+                                egui::vec2(
+                                    (name.chars().count() * 7 + 24).clamp(88, 180) as f32,
+                                    editor_ui::WORKSPACE_TAB_HEIGHT,
+                                ),
+                                active == Some(*id),
+                            )
+                            .on_hover_text(name);
                             if response.clicked() {
                                 select = Some((*kind, Some(*id)));
                             }
@@ -502,7 +488,7 @@ impl Editor {
                 "Create workspace · copy current arrangement",
                 !self.workflow.blocks_document_edits(),
                 false,
-                editor_ui::COMPACT_CONTROL_SIZE,
+                editor_ui::BUTTON_HEIGHT,
             )
             .clicked()
             {
@@ -557,7 +543,7 @@ impl Editor {
         };
         let mut confirm = false;
         let mut cancel = false;
-        let response=egui::Modal::new(egui::Id::new("workspace-dialog")).show(ctx,|ui|{
+        let response=egui::Modal::new(egui::Id::new("workspace-dialog")).frame(crate::app::ui_kit::dialog_frame()).show(ctx,|ui|{
             ui.set_max_width(440.);
             match &mut dialog {
                 WorkspaceDialog::Create(name)=>{ui.heading("Create workspace");ui.label("Copy the current arrangement. The project and editing rights stay the same.");ui.text_edit_singleline(name);}

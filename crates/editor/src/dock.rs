@@ -1,5 +1,8 @@
 //! Stable, serializable area trees. Area chrome owns no project/runtime state.
-use super::editor_ui::{AREA_HEADER_HEIGHT, CHROME_PAD, COMPACT_CONTROL_SIZE};
+use super::editor_ui::{
+    AREA_HEADER_HEIGHT, ISLAND_GAP, ISLAND_RADIUS, PANE_BODY_INSET, PANE_HEADER_ACTION_SIZE,
+    PANE_HEADER_PADDING_X, PANEL, SECONDARY, TEXT,
+};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -262,6 +265,7 @@ pub struct DockResponse {
     pub changed: bool,
     pub split_buttons: BTreeMap<(u64, &'static str), Rect>,
     pub choices: BTreeMap<u64, Rect>,
+    pub compact_tabs: BTreeMap<u64, Rect>,
     pub options: BTreeMap<(u64, &'static str), Rect>,
     pub dividers: BTreeMap<u64, Rect>,
     pub divider_input: DividerInput,
@@ -381,15 +385,6 @@ pub(super) fn area_header(
     active: bool,
     menu: impl FnOnce(&mut egui::Ui),
 ) -> AreaHeaderResponse {
-    ui.painter().rect_filled(
-        header,
-        0.,
-        if active {
-            Color32::from_rgb(36, 61, 69)
-        } else {
-            Color32::from_rgb(30, 38, 52)
-        },
-    );
     let mut result = AreaHeaderResponse {
         choice: Rect::NOTHING,
         options: vec![],
@@ -397,27 +392,42 @@ pub(super) fn area_header(
         chosen: None,
         drag: None,
     };
-    // The menu occupies the rightmost 28-point control slot. Only the middle
+    // The menu occupies the rightmost 22-point control slot. Only the middle
     // gap owns the raw move gesture; selector and menu presses are excluded.
     let menu_rect = Rect::from_min_size(
         Pos2::new(
-            header.right() - COMPACT_CONTROL_SIZE - CHROME_PAD as f32,
-            header.top() + CHROME_PAD as f32,
+            header.right() - PANE_HEADER_ACTION_SIZE - PANE_HEADER_PADDING_X,
+            header.center().y - PANE_HEADER_ACTION_SIZE * 0.5,
         ),
-        Vec2::splat(COMPACT_CONTROL_SIZE),
+        Vec2::splat(PANE_HEADER_ACTION_SIZE),
     );
     let mut selector_end = header.left();
     ui.scope_builder(
         egui::UiBuilder::new()
             .id_salt(("area-header", id))
             .max_rect(Rect::from_min_max(
-                header.min + Vec2::new(1., 1.),
+                header.min + Vec2::new(PANE_HEADER_PADDING_X, 4.),
                 Pos2::new(menu_rect.left() - 2., header.bottom() - 1.),
             )),
         |ui| {
+            ui.spacing_mut().interact_size.y = PANE_HEADER_ACTION_SIZE;
+            let selector_width = ui.available_width().clamp(0., 180.);
+            let compact = selector_width < 80.;
+            ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+            if compact {
+                ui.spacing_mut().button_padding.x = 2.;
+                ui.spacing_mut().icon_width = 14.;
+                ui.spacing_mut().icon_spacing = 2.;
+            }
+            let event_start = compact.then(|| ui.ctx().output(|output| output.events.len()));
             let choice = egui::ComboBox::from_id_salt("editor-type")
-                .width((header.width() - 80.).clamp(40., 180.))
-                .selected_text(editor.label())
+                .width(selector_width)
+                .wrap_mode(egui::TextWrapMode::Truncate)
+                .selected_text(
+                    egui::RichText::new(if compact { "" } else { editor.label() })
+                        .strong()
+                        .color(if active { TEXT } else { SECONDARY }),
+                )
                 .show_ui(ui, |ui| {
                     for descriptor in available {
                         let option =
@@ -430,6 +440,44 @@ pub(super) fn area_header(
                         }
                     }
                 });
+            let help = format!("Editor type: {}", editor.label());
+            choice.response.clone().on_hover_text(&help);
+            if compact {
+                choice.response.widget_info(|| {
+                    let mut info = egui::WidgetInfo::labeled(
+                        egui::WidgetType::ComboBox,
+                        ui.is_enabled(),
+                        "Editor type",
+                    );
+                    info.current_text_value = Some(editor.label().to_owned());
+                    info
+                });
+                // Replace only this arrow-only selector's empty metadata on an
+                // actual event. Ordinary/wide frames keep egui's native metadata.
+                if choice.response.clicked()
+                    || choice.response.gained_focus()
+                    || choice.response.changed()
+                {
+                    ui.ctx().output_mut(|output| {
+                        let mut index = event_start.unwrap();
+                        while index < output.events.len() {
+                            let info = output.events[index].widget_info();
+                            if info.typ == egui::WidgetType::ComboBox
+                                && info.current_text_value.as_deref() == Some("")
+                            {
+                                output.events.remove(index);
+                            } else {
+                                index += 1;
+                            }
+                        }
+                    });
+                }
+            }
+            if compact && choice.response.has_focus() && !egui::Popup::is_any_open(ui.ctx()) {
+                egui::Tooltip::for_widget(&choice.response).show(|ui| {
+                    ui.label(&help);
+                });
+            }
             result.choice = choice.response.rect;
             selector_end = choice.response.rect.right();
         },
@@ -439,8 +487,9 @@ pub(super) fn area_header(
             .id_salt(("area-menu", id))
             .max_rect(menu_rect),
         |ui| {
+            ui.spacing_mut().interact_size.y = PANE_HEADER_ACTION_SIZE;
             let (response, _) = egui::containers::menu::MenuButton::from_button(
-                egui::Button::new("").min_size(Vec2::splat(COMPACT_CONTROL_SIZE)),
+                egui::Button::new("").min_size(Vec2::splat(PANE_HEADER_ACTION_SIZE)),
             )
             .ui(ui, menu);
             response.widget_info(|| {
@@ -1118,7 +1167,7 @@ impl DockLayout {
         if panes.is_empty() {
             return response;
         }
-        let options = DrawOptions {
+        let mut options = DrawOptions {
             available,
             active_pane,
             closable: host.is_some() || panes.len() > 1,
@@ -1135,12 +1184,14 @@ impl DockLayout {
         ) {
             match area {
                 Area::Pane { id, editor } => {
-                    if let Some(pointer) = ui.input(|i| {
-                        i.pointer
-                            .any_pressed()
-                            .then(|| i.pointer.interact_pos())
-                            .flatten()
-                    }) && rect.contains(pointer)
+                    if ui.is_enabled()
+                        && let Some(pointer) = ui.input(|i| {
+                            i.pointer
+                                .any_pressed()
+                                .then(|| i.pointer.interact_pos())
+                                .flatten()
+                        })
+                        && rect.contains(pointer)
                         && ui.ctx().layer_id_at(pointer) == Some(ui.layer_id())
                     {
                         response.activated_pane = Some(*id);
@@ -1152,25 +1203,7 @@ impl DockLayout {
                             (rect.top() + AREA_HEADER_HEIGHT).min(rect.bottom()),
                         ),
                     );
-                    ui.painter()
-                        .rect_filled(rect, 0.0, Color32::from_rgb(18, 24, 34));
-                    ui.painter().rect_filled(
-                        header,
-                        0.0,
-                        if options.active_pane == Some(*id) {
-                            Color32::from_rgb(36, 61, 69)
-                        } else {
-                            Color32::from_rgb(30, 38, 52)
-                        },
-                    );
-                    if options.active_pane == Some(*id) {
-                        ui.painter().rect_stroke(
-                            rect.shrink(0.5),
-                            0.0,
-                            egui::Stroke::new(1.0, Color32::from_rgb(67, 168, 156)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    ui.painter().rect_filled(rect, ISLAND_RADIUS, PANEL);
                     let header_response = area_header(
                         ui,
                         header,
@@ -1214,15 +1247,22 @@ impl DockLayout {
                     if let Some(start) = header_response.drag {
                         response.drag_pane = Some((*id, rect, start));
                     }
+                    let canvas = matches!(
+                        editor,
+                        EditorType::Scene
+                            | EditorType::Viewport
+                            | EditorType::Game
+                            | EditorType::ModuleGraph
+                    );
+                    let inset = if canvas { 0. } else { PANE_BODY_INSET };
                     let body = Rect::from_min_max(
                         Pos2::new(
-                            rect.left() + CHROME_PAD as f32,
-                            (header.bottom() + CHROME_PAD as f32).min(rect.bottom()),
+                            rect.left() + inset,
+                            (header.bottom() + inset).min(rect.bottom()),
                         ),
                         Pos2::new(
-                            (rect.right() - CHROME_PAD as f32).max(rect.left() + CHROME_PAD as f32),
-                            (rect.bottom() - CHROME_PAD as f32)
-                                .max(header.bottom() + CHROME_PAD as f32),
+                            (rect.right() - inset).max(rect.left() + inset),
+                            (rect.bottom() - inset).max(header.bottom() + inset),
                         ),
                     );
                     response.panes.push(PaneRect {
@@ -1305,13 +1345,25 @@ impl DockLayout {
                     response.divider_input.widgets.push((divider_id, divider));
                     let (a, b) = if *axis == Axis::Horizontal {
                         (
-                            Rect::from_min_max(rect.min, Pos2::new(boundary - 1.0, rect.bottom())),
-                            Rect::from_min_max(Pos2::new(boundary + 1.0, rect.top()), rect.max),
+                            Rect::from_min_max(
+                                rect.min,
+                                Pos2::new(boundary - ISLAND_GAP * 0.5, rect.bottom()),
+                            ),
+                            Rect::from_min_max(
+                                Pos2::new(boundary + ISLAND_GAP * 0.5, rect.top()),
+                                rect.max,
+                            ),
                         )
                     } else {
                         (
-                            Rect::from_min_max(rect.min, Pos2::new(rect.right(), boundary - 1.0)),
-                            Rect::from_min_max(Pos2::new(rect.left(), boundary + 1.0), rect.max),
+                            Rect::from_min_max(
+                                rect.min,
+                                Pos2::new(rect.right(), boundary - ISLAND_GAP * 0.5),
+                            ),
+                            Rect::from_min_max(
+                                Pos2::new(rect.left(), boundary + ISLAND_GAP * 0.5),
+                                rect.max,
+                            ),
                         )
                     };
                     draw(first, a, ui, options, response, actions);
@@ -1349,28 +1401,6 @@ impl DockLayout {
                             DockLayout::area_menu(ui, target, options, response, actions);
                         });
                     }
-                    let line = if *axis == Axis::Horizontal {
-                        [
-                            Pos2::new(boundary, rect.top()),
-                            Pos2::new(boundary, rect.bottom()),
-                        ]
-                    } else {
-                        [
-                            Pos2::new(rect.left(), boundary),
-                            Pos2::new(rect.right(), boundary),
-                        ]
-                    };
-                    ui.painter().line_segment(
-                        line,
-                        egui::Stroke::new(
-                            if gesture.as_ref().is_some_and(|g| g.hovered()) {
-                                2.
-                            } else {
-                                1.
-                            },
-                            Color32::from_rgb(70, 100, 120),
-                        ),
-                    );
                 }
             }
         }
@@ -1383,10 +1413,67 @@ impl DockLayout {
         } else {
             &mut self.root
         };
-        if rect.width() < 480. || rect.height() < 240. {
-            let id = active_pane
-                .filter(|id| options.docked.iter().any(|(p, _)| p == id))
+        if rect.width() < super::editor_ui::COMPACT_HOST_WIDTH
+            || rect.height() < super::editor_ui::COMPACT_HOST_HEIGHT
+        {
+            let display_key = ui.make_persistent_id(("compact-host-display", host));
+            let remembered = ui.ctx().data(|data| data.get_temp::<u64>(display_key));
+            let local = |id: &u64| options.docked.iter().any(|(pane, _)| pane == id);
+            let mut id = active_pane
+                .filter(local)
+                .or_else(|| remembered.filter(local))
                 .unwrap_or_else(|| tree.first_pane_id());
+            let mut user_activation = None;
+            let tab_rect =
+                Rect::from_min_size(rect.min, Vec2::new(rect.width(), AREA_HEADER_HEIGHT));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt(("compact-host-tabs", host))
+                    .max_rect(tab_rect),
+                |ui| {
+                    ui.set_clip_rect(tab_rect.intersect(ui.clip_rect()));
+                    ui.spacing_mut().interact_size.y = super::editor_ui::WORKSPACE_TAB_HEIGHT;
+                    egui::ScrollArea::horizontal()
+                        .id_salt("compact-areas")
+                        .max_height(AREA_HEADER_HEIGHT)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (index, (pane, kind)) in options.docked.iter().enumerate() {
+                                    let name = options
+                                        .available
+                                        .iter()
+                                        .find(|entry| entry.editor == *kind)
+                                        .map_or(kind.label(), |entry| entry.label.as_str());
+                                    let repeated = options
+                                        .docked
+                                        .iter()
+                                        .filter(|(_, other)| *other == *kind)
+                                        .count()
+                                        > 1;
+                                    let label = if repeated {
+                                        format!("{name} ({})", index + 1)
+                                    } else {
+                                        name.to_owned()
+                                    };
+                                    let tab = ui.selectable_label(*pane == id, label);
+                                    tab.clone().on_hover_text(
+                                        "Show this area. The saved split arrangement is preserved.",
+                                    );
+                                    super::editor_ui::paint_keyboard_focus(ui, &tab, false);
+
+                                    if tab.gained_focus() {
+                                        tab.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if tab.clicked() {
+                                        id = *pane;
+                                        user_activation = Some(*pane);
+                                    }
+                                    response.compact_tabs.insert(*pane, tab.rect);
+                                }
+                            });
+                        });
+                },
+            );
             let editor = options
                 .docked
                 .iter()
@@ -1394,9 +1481,21 @@ impl DockLayout {
                 .unwrap()
                 .1
                 .clone();
+            ui.ctx().data_mut(|data| data.insert_temp(display_key, id));
+            if let Some(id) = user_activation {
+                response.activated_pane = Some(id);
+            }
+            options.active_pane = Some(id);
+            let body = Rect::from_min_max(
+                Pos2::new(
+                    rect.left(),
+                    (tab_rect.bottom() + ISLAND_GAP).min(rect.bottom()),
+                ),
+                rect.max,
+            );
             draw(
                 &mut Area::Pane { id, editor },
-                rect,
+                body,
                 ui,
                 &options,
                 &mut response,
@@ -1442,6 +1541,346 @@ impl DockLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn islands_compact_tabs_keep_every_area_reachable_and_restore_the_split_tree() {
+        fn draw(
+            ctx: &egui::Context,
+            layout: &mut DockLayout,
+            size: Vec2,
+            active: u64,
+            events: Vec<egui::Event>,
+        ) -> DockResponse {
+            let mut result = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    result = Some(layout.draw(ui, &EditorDescriptor::builtins(true), Some(active)));
+                },
+            );
+            output.drop_without_applying_deltas();
+            result.unwrap()
+        }
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut layout = DockLayout::single(EditorType::Scene);
+        let mut ids = vec![1];
+        for kind in [
+            EditorType::Hierarchy,
+            EditorType::Inspector,
+            EditorType::Assets,
+            EditorType::ProjectSettings,
+        ] {
+            let id = layout.split(1, Axis::Horizontal).unwrap();
+            layout.choose(id, kind);
+            ids.push(id);
+        }
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let mut active = 1;
+        for &target in &ids {
+            draw(&ctx, &mut layout, Vec2::new(733., 467.), active, vec![]);
+            let result = draw(&ctx, &mut layout, Vec2::new(733., 467.), active, vec![]);
+            assert_eq!(result.compact_tabs.len(), ids.len());
+            let pos = result.compact_tabs[&target].center();
+            let press = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]
+            };
+            draw(
+                &ctx,
+                &mut layout,
+                Vec2::new(733., 467.),
+                active,
+                press(true),
+            );
+            let result = draw(
+                &ctx,
+                &mut layout,
+                Vec2::new(733., 467.),
+                active,
+                press(false),
+            );
+            active = result.activated_pane.unwrap_or(active);
+            assert_eq!(active, target);
+            assert_eq!(result.panes.len(), 1);
+            assert_eq!(result.panes[0].id, target);
+            assert!(result.panes[0].rect.height() > 200.);
+            assert_eq!(serde_json::to_vec(&layout).unwrap(), bytes);
+        }
+        let result = draw(&ctx, &mut layout, Vec2::new(1580., 940.), active, vec![]);
+        assert!(result.compact_tabs.is_empty());
+        assert_eq!(result.panes.len(), ids.len());
+        assert_eq!(serde_json::to_vec(&layout).unwrap(), bytes);
+    }
+
+    #[test]
+    fn islands_compact_hosts_do_not_steal_global_focus_while_idle_or_disabled() {
+        fn draw(
+            ctx: &egui::Context,
+            layout: &mut DockLayout,
+            host: Option<u64>,
+            active: u64,
+            disabled: bool,
+            events: Vec<egui::Event>,
+        ) -> DockResponse {
+            let mut result = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(733., 467.))),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    if disabled {
+                        ui.disable();
+                    }
+                    result = Some(layout.draw_host(
+                        ui,
+                        &EditorDescriptor::builtins(true),
+                        Some(active),
+                        host,
+                    ));
+                },
+            );
+            output.drop_without_applying_deltas();
+            result.unwrap()
+        }
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut layout = DockLayout::single(EditorType::Scene);
+        let host = layout.split(1, Axis::Horizontal).unwrap();
+        layout.detach(host).unwrap();
+        let other = layout.split(host, Axis::Horizontal).unwrap();
+        layout.choose(other, EditorType::Inspector);
+        let before = serde_json::to_vec(&layout).unwrap();
+        for _ in 0..3 {
+            let main = draw(&ctx, &mut layout, None, other, false, vec![]);
+            assert_eq!(main.panes[0].id, 1);
+            assert!(main.activated_pane.is_none() && !main.changed);
+            let floating = draw(&ctx, &mut layout, Some(host), other, false, vec![]);
+            assert_eq!(floating.panes[0].id, other);
+            assert!(floating.activated_pane.is_none() && !floating.changed);
+        }
+        let floating = draw(&ctx, &mut layout, Some(host), 1, false, vec![]);
+        assert_eq!(
+            floating.panes[0].id, other,
+            "Remember local display without changing global focus"
+        );
+        assert!(floating.activated_pane.is_none());
+        let point = floating.panes[0].rect.center();
+        for pressed in [true, false] {
+            let blocked = draw(
+                &ctx,
+                &mut layout,
+                Some(host),
+                1,
+                true,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+            assert_eq!(blocked.panes[0].id, other);
+            assert!(blocked.activated_pane.is_none() && !blocked.changed);
+        }
+        assert_eq!(serde_json::to_vec(&layout).unwrap(), before);
+    }
+
+    #[test]
+    fn islands_narrow_header_separates_selector_menu_and_restores_chosen_editor() {
+        fn draw(
+            ctx: &egui::Context,
+            width: f32,
+            editor: &EditorType,
+            events: Vec<egui::Event>,
+        ) -> AreaHeaderResponse {
+            let released = events.iter().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    pressed: false,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            });
+            let mut result = None;
+            let header =
+                Rect::from_min_size(egui::pos2(20., 20.), Vec2::new(width, AREA_HEADER_HEIGHT));
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640., 480.))),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    result = Some(area_header(
+                        ui,
+                        header,
+                        1,
+                        editor,
+                        &EditorDescriptor::builtins(true),
+                        true,
+                        |ui| {
+                            let _ = ui.button("Area action");
+                        },
+                    ));
+                },
+            );
+            let result = result.unwrap();
+            let combo_events: Vec<_> = output
+                .platform_output
+                .events
+                .iter()
+                .map(|event| event.widget_info())
+                .filter(|info| info.typ == egui::WidgetType::ComboBox)
+                .collect();
+            if released.is_some_and(|pos| result.choice.contains(pos)) {
+                assert!(
+                    !combo_events.is_empty(),
+                    "Actual selector activation must emit metadata at {width}"
+                );
+            }
+            for info in combo_events {
+                assert_eq!(info.current_text_value.as_deref(), Some(editor.label()));
+                if width <= 80. {
+                    assert_eq!(info.label.as_deref(), Some("Editor type"));
+                }
+            }
+            output.drop_without_applying_deltas();
+            result
+        }
+        fn pressed(pos: Pos2, down: bool) -> Vec<egui::Event> {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: down,
+                    modifiers: Default::default(),
+                },
+            ]
+        }
+        for width in [70., 80., 180.] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut layout = DockLayout::single(EditorType::Scene);
+            draw(&ctx, width, &EditorType::Scene, vec![]);
+            let header = draw(&ctx, width, &EditorType::Scene, vec![]);
+            assert!(
+                !header.choice.intersects(header.menu),
+                "width={width}: {:?} / {:?}",
+                header.choice,
+                header.menu
+            );
+            assert!(header.choice.right() <= header.menu.left());
+            let position = header.choice.center();
+            draw(&ctx, width, &EditorType::Scene, pressed(position, true));
+            draw(&ctx, width, &EditorType::Scene, pressed(position, false));
+            let open = draw(&ctx, width, &EditorType::Scene, vec![]);
+            let target = open
+                .options
+                .iter()
+                .find(|(editor, _)| *editor == EditorType::Hierarchy)
+                .unwrap()
+                .1
+                .center();
+            draw(&ctx, width, &EditorType::Scene, pressed(target, true));
+            let chosen = draw(&ctx, width, &EditorType::Scene, pressed(target, false))
+                .chosen
+                .unwrap();
+            assert_eq!(chosen, EditorType::Hierarchy);
+            layout.choose(1, chosen);
+            let restored: DockLayout =
+                serde_json::from_slice(&serde_json::to_vec(&layout).unwrap()).unwrap();
+            assert_eq!(restored.panes()[0].1, EditorType::Hierarchy);
+            let header = draw(&ctx, width, &EditorType::Hierarchy, vec![]);
+            assert!(!header.choice.intersects(header.menu));
+            let position = header.menu.center();
+            draw(&ctx, width, &EditorType::Hierarchy, pressed(position, true));
+            draw(
+                &ctx,
+                width,
+                &EditorType::Hierarchy,
+                pressed(position, false),
+            );
+            assert!(egui::Popup::is_any_open(&ctx));
+        }
+    }
+
+    #[test]
+    fn islands_keep_five_point_gap_eight_point_grab_and_canvas_coordinates() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut layout = DockLayout::single(EditorType::Scene);
+        let second = layout.split(1, Axis::Horizontal).unwrap();
+        layout.choose(second, EditorType::Hierarchy);
+        let before = serde_json::to_vec(&layout).unwrap();
+        let mut result = None;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 700.))),
+                ..Default::default()
+            },
+            |ui| {
+                result = Some(layout.draw(ui, &EditorDescriptor::builtins(true), Some(1)));
+            },
+        );
+        let result = result.unwrap();
+        assert_eq!(serde_json::to_vec(&layout).unwrap(), before);
+        assert_eq!(result.panes.len(), 2);
+        let scene = &result.panes[0];
+        let hierarchy = &result.panes[1];
+        assert_eq!(
+            hierarchy.area_rect.left() - scene.area_rect.right(),
+            ISLAND_GAP
+        );
+        assert_eq!(result.dividers.values().next().unwrap().width(), 8.);
+        assert_eq!(scene.rect.left(), scene.area_rect.left());
+        assert_eq!(scene.rect.right(), scene.area_rect.right());
+        assert_eq!(scene.rect.bottom(), scene.area_rect.bottom());
+        assert_eq!(scene.rect.top() - scene.area_rect.top(), AREA_HEADER_HEIGHT);
+        assert_eq!(
+            hierarchy.rect.left() - hierarchy.area_rect.left(),
+            PANE_BODY_INSET
+        );
+        assert_eq!(
+            hierarchy.area_rect.right() - hierarchy.rect.right(),
+            PANE_BODY_INSET
+        );
+        assert_eq!(
+            hierarchy.rect.top() - hierarchy.area_rect.top(),
+            AREA_HEADER_HEIGHT + PANE_BODY_INSET
+        );
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == PANEL &&
+            rect.corner_radius == egui::CornerRadius::same(ISLAND_RADIUS)))
+                .count(),
+            2
+        );
+        output.drop_without_applying_deltas();
+    }
+
     #[test]
     fn divider_stops_immediately_when_parent_is_disabled_mid_drag() {
         for host in [None, Some(1)] {
@@ -1531,7 +1970,7 @@ mod tests {
                     let mut step = 0;
                     let mut draw = |events: Vec<egui::Event>| {
                         let mut result = None;
-                        ctx.run_ui(
+                        let output = ctx.run_ui(
                             egui::RawInput {
                                 screen_rect: Some(Rect::from_min_size(
                                     Pos2::ZERO,
@@ -1582,10 +2021,20 @@ mod tests {
                                 response.divider_input.finish(ui);
                                 result = Some(response);
                             },
-                        )
-                        .drop_without_applying_deltas();
+                        );
+                        let result = result.unwrap();
+                        let band = result.dividers.values().next().unwrap();
+                        assert!(
+                            !output.shapes.iter().any(|s| {
+                                matches!(&s.shape, egui::Shape::LineSegment { points, .. }
+                                if band.contains(points[0]) && band.contains(points[1])
+                                    && points[0].distance(points[1]) > 100.)
+                            }),
+                            "the resize band must leave the frame uninterrupted"
+                        );
+                        output.drop_without_applying_deltas();
                         step += 1;
-                        result.unwrap()
+                        result
                     };
                     draw(vec![]);
                     let initial = draw(vec![]);
@@ -1618,10 +2067,13 @@ mod tests {
                             .unwrap();
                         let selector = settled.choices[&lower.id];
                         let menu = settled.area_menus[&lower.id];
-                        let at = Pos2::new(
-                            (selector.right() + menu.left()) * 0.5,
-                            lower.area_rect.top() + 3.,
-                        );
+                        // The visible gutter is five points wide. Verify the
+                        // outermost point of the independent eight-point hit band.
+                        let band = settled.dividers.values().next().unwrap();
+                        assert_eq!(band.height(), 8.);
+                        assert!((lower.area_rect.top() - band.center().y - 2.5).abs() < 0.001);
+                        let at = Pos2::new((selector.right() + menu.left()) * 0.5, band.bottom());
+                        assert!(lower.area_rect.contains(at));
                         draw(vec![egui::Event::PointerMoved(at), pointer(at, true)]);
                         let moved = draw(vec![egui::Event::PointerMoved(at + Vec2::new(0., 25.))]);
                         assert!(
@@ -1832,9 +2284,29 @@ mod tests {
         assert_eq!(layout.root, main);
         assert_eq!(layout.detached.len(), 1);
         assert_eq!(layout.detached[0].panes().len(), 2);
-        let drawn = frame_host(&ctx, &mut layout, 0.4, vec![], Some(1));
+        let split_layout = layout.clone();
+        let compact = frame_host(&ctx, &mut layout, 0.4, vec![], Some(1));
+        assert_eq!(compact.panes.len(), 1);
+        assert_eq!(compact.compact_tabs.len(), 2);
+        assert!(
+            layout.detached[0]
+                .panes()
+                .iter()
+                .all(|(id, _)| compact.compact_tabs.contains_key(id))
+        );
+        assert!(compact.dividers.is_empty());
+        let drawn = frame_host_at_size(
+            &ctx,
+            &mut layout,
+            0.5,
+            vec![],
+            Some(1),
+            Vec2::new(900., 600.),
+        );
+        assert!(drawn.compact_tabs.is_empty());
         assert_eq!(drawn.panes.len(), 2);
         assert_eq!(drawn.dividers.len(), 1);
+        assert_eq!(layout, split_layout);
     }
     #[test]
     fn area_icon_menu_is_right_aligned_and_its_press_cannot_move_the_pane() {
@@ -1843,8 +2315,8 @@ mod tests {
         let first = frame(&ctx, &mut layout, 0., vec![]);
         let menu = first.area_menus[&1];
         let area = first.panes[0].area_rect;
-        assert!((area.right() - menu.right() - CHROME_PAD as f32).abs() < 0.1);
-        assert_eq!(menu.size(), Vec2::splat(28.));
+        assert!((area.right() - menu.right() - 10.).abs() < 0.1);
+        assert_eq!(menu.size(), Vec2::splat(22.));
         assert!(menu.left() - first.choices[&1].right() > 200.);
         let next = frame(
             &ctx,
@@ -1877,17 +2349,25 @@ mod tests {
         events: Vec<egui::Event>,
         host: Option<u64>,
     ) -> DockResponse {
+        let size = if host.is_some() {
+            Vec2::new(760., 510.)
+        } else {
+            Vec2::new(900., 600.)
+        };
+        frame_host_at_size(ctx, layout, time, events, host, size)
+    }
+    fn frame_host_at_size(
+        ctx: &egui::Context,
+        layout: &mut DockLayout,
+        time: f64,
+        events: Vec<egui::Event>,
+        host: Option<u64>,
+        size: Vec2,
+    ) -> DockResponse {
         let mut result = None;
         let output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    Pos2::ZERO,
-                    if host.is_some() {
-                        Vec2::new(760., 510.)
-                    } else {
-                        Vec2::new(900., 600.)
-                    },
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                 time: Some(time),
                 events,
                 ..Default::default()

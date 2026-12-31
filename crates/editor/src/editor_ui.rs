@@ -1,22 +1,9 @@
 //! Shared native editor geometry and vector controls. No runtime services.
 use eframe::egui::{self, Color32, FontId, Pos2, Response, Stroke, TextStyle, Vec2};
 
-pub const CANVAS: Color32 = Color32::from_rgb(17, 24, 35);
-pub const PANEL: Color32 = Color32::from_rgb(25, 34, 48);
-pub const RAISED: Color32 = Color32::from_rgb(32, 45, 62);
-pub const ACCENT: Color32 = Color32::from_rgb(102, 214, 196);
-pub const SECONDARY: Color32 = Color32::from_rgb(182, 196, 213);
-pub const TEXT: Color32 = Color32::from_rgb(230, 237, 245);
-
-// Shared dense chrome metrics. Keep these local to shell, Area chrome and
-// Scene overlays; ordinary forms and popup/menu rows retain their own spacing.
-pub const CHROME_GAP: f32 = 2.;
-pub const CHROME_PAD: i8 = 1;
-pub const COMPACT_CONTROL_SIZE: f32 = 28.;
-pub const AREA_HEADER_HEIGHT: f32 = COMPACT_CONTROL_SIZE + 2. * CHROME_PAD as f32;
-pub const SCENE_TOOL_SIZE: f32 = 32.;
-pub const SCENE_GROUP_HEIGHT: f32 = SCENE_TOOL_SIZE + 2. * CHROME_PAD as f32;
-pub const SCENE_SPEED_WIDTH: f32 = 96.;
+pub use super::ui_kit::icons::{Icon, paint_icon, paint_icon_sized};
+pub use super::ui_kit::paint_keyboard_focus;
+pub use super::ui_kit::tokens::*;
 
 pub fn compact_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing = Vec2::splat(CHROME_GAP);
@@ -24,8 +11,46 @@ pub fn compact_spacing(ui: &mut egui::Ui) {
 
 pub fn status_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(PANEL)
-        .inner_margin(egui::Margin::symmetric(CHROME_GAP as i8, CHROME_PAD))
+        .fill(FRAME)
+        .inner_margin(egui::Margin::symmetric(STATUS_BAR_PADDING_X, 0))
+}
+
+/// The scene can be any colour. Fit the entire hint inside its visible clip
+/// without adding an input target or covering the floating camera controls.
+pub(crate) fn paint_scene_hint(painter: &egui::Painter, tools: &[egui::Rect], dragging: bool) {
+    let area = painter.clip_rect().shrink(BLOCK_GAP);
+    let padding = Vec2::new(4., 2.);
+    let width = area.width() - 2. * padding.x;
+    if width <= 0. || area.height() <= 2. * padding.y {
+        return;
+    }
+    let (full, short) = if dragging {
+        ("Esc: cancel · release LMB: apply", "Esc: cancel")
+    } else {
+        (
+            "RMB: WASD fly · Q/E down/up · wheel speed · MMB orbit · Shift+MMB pan · wheel zoom · F focus",
+            "RMB: fly · F focus",
+        )
+    };
+    for label in [full, short] {
+        let galley = painter.layout(
+            label.to_owned(),
+            FontId::proportional(SMALL_TEXT_SIZE),
+            TEXT,
+            width,
+        );
+        let size = galley.size() + 2. * padding;
+        let pos = area.left_bottom() - Vec2::new(0., size.y);
+        let tag = egui::Rect::from_min_size(pos, size);
+        if galley.rows.len() <= 3
+            && area.contains_rect(tag)
+            && !tools.iter().any(|tool| tool.intersects(tag))
+        {
+            painter.rect_filled(tag, CHROME_GAP, CANVAS);
+            painter.galley(pos + padding, galley, TEXT);
+            break;
+        }
+    }
 }
 
 /// Allocate a render surface with both edges on the physical pixel grid.
@@ -38,214 +63,90 @@ pub fn image_area(ui: &mut egui::Ui, size: Vec2, sense: egui::Sense) -> (egui::R
 }
 
 pub fn configure(ctx: &egui::Context) {
+    configure_with_body_size(ctx, DEFAULT_BODY_SIZE);
+}
+
+/// Configuration seam for the unresolved 12/13/14 pt screenshot comparison.
+/// No preference is persisted and the normal editor retains its 14 pt body.
+pub fn configure_with_body_size(ctx: &egui::Context, body_size: f32) {
+    let body_size = if body_size.is_finite() && (12. ..=14.).contains(&body_size) {
+        body_size
+    } else {
+        DEFAULT_BODY_SIZE
+    };
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
     style.visuals = egui::Visuals::dark();
     style.visuals.panel_fill = PANEL;
-    style.visuals.window_fill = RAISED;
+    style.visuals.window_fill = FRAME;
+    style.visuals.window_stroke = Stroke::new(1., SELECTION);
+    style.visuals.window_corner_radius = DIALOG_RADIUS.into();
+    style.visuals.menu_corner_radius = CONTROL_RADIUS.into();
     style.visuals.extreme_bg_color = CANVAS;
+    style.visuals.text_edit_bg_color = Some(CANVAS);
+    style.visuals.code_bg_color = CANVAS;
+    style.visuals.faint_bg_color = RAISED;
     style.visuals.override_text_color = Some(TEXT);
-    style.visuals.selection.bg_fill = Color32::from_rgb(35, 77, 80);
-    style.visuals.selection.stroke = Stroke::new(2., ACCENT);
+    style.visuals.weak_text_color = Some(SECONDARY);
+    style.visuals.hyperlink_color = LINK;
+    style.visuals.warn_fg_color = WARNING;
+    style.visuals.error_fg_color = ERROR;
+    style.visuals.selection.bg_fill = SELECTION;
+    // egui also uses selection.stroke as the selected button/text foreground.
+    // Keyboard focus belongs to the active widget border, not this text colour.
+    style.visuals.selection.stroke = Stroke::new(2., TEXT);
     for widget in [
         &mut style.visuals.widgets.inactive,
         &mut style.visuals.widgets.hovered,
         &mut style.visuals.widgets.active,
     ] {
-        widget.bg_fill = Color32::from_rgb(40, 57, 77);
-        widget.weak_bg_fill = widget.bg_fill;
-        widget.bg_stroke = Stroke::new(1., Color32::from_rgb(145, 161, 184));
+        widget.bg_fill = CANVAS;
+        widget.weak_bg_fill = Color32::TRANSPARENT;
+        widget.bg_stroke = Stroke::new(1., CONTROL_BORDER);
         widget.fg_stroke = Stroke::new(1., TEXT);
-        widget.corner_radius = 4.into();
+        widget.corner_radius = CONTROL_RADIUS.into();
     }
-    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 74, 99);
-    style.visuals.widgets.active.bg_fill = Color32::from_rgb(35, 77, 80);
-    style.visuals.widgets.active.bg_stroke = Stroke::new(2., ACCENT);
-    style.visuals.widgets.noninteractive.fg_stroke.color = SECONDARY;
-    style.spacing.item_spacing = Vec2::new(8., 8.);
-    style.spacing.button_padding = Vec2::new(8., 4.);
-    style.spacing.interact_size.y = 28.;
+    style.visuals.widgets.hovered.bg_fill = SELECTION;
+    style.visuals.widgets.hovered.weak_bg_fill = SELECTION;
+    style.visuals.widgets.active.bg_fill = SELECTION;
+    style.visuals.widgets.active.weak_bg_fill = SELECTION;
+    style.visuals.widgets.active.bg_stroke = Stroke::new(2., FOCUS);
+    style.visuals.widgets.noninteractive.bg_fill = PANEL;
+    style.visuals.widgets.noninteractive.weak_bg_fill = Color32::TRANSPARENT;
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., HAIRLINE);
+    style.visuals.widgets.noninteractive.fg_stroke.color = TEXT;
+    style.visuals.widgets.noninteractive.corner_radius = CONTROL_RADIUS.into();
+    style.visuals.widgets.open = style.visuals.widgets.active;
+    style.spacing.item_spacing = Vec2::splat(BLOCK_GAP);
+    style.spacing.button_padding = Vec2::new(BUTTON_PADDING_X, 2.);
+    style.spacing.interact_size.y = BUTTON_HEIGHT;
     style.spacing.menu_spacing = 4.;
+    // Floating handles are transparent at rest by default. Keep the whole
+    // hover target outside the last input even before the pointer arrives.
+    style.spacing.scroll = egui::style::ScrollStyle {
+        bar_width: 8.,
+        floating_allocated_width: 10.,
+        floating_width: 4.,
+        dormant_handle_opacity: 0.55,
+        active_handle_opacity: 0.75,
+        ..egui::style::ScrollStyle::floating()
+    };
     style
         .text_styles
-        .insert(TextStyle::Body, FontId::proportional(14.));
+        .insert(TextStyle::Body, FontId::proportional(body_size));
     style
         .text_styles
-        .insert(TextStyle::Button, FontId::proportional(14.));
+        .insert(TextStyle::Button, FontId::proportional(body_size));
     style
         .text_styles
-        .insert(TextStyle::Small, FontId::proportional(12.));
+        .insert(TextStyle::Small, FontId::proportional(SMALL_TEXT_SIZE));
     style
         .text_styles
-        .insert(TextStyle::Heading, FontId::proportional(20.));
+        .insert(TextStyle::Heading, FontId::proportional(HEADING_TEXT_SIZE));
     style
         .text_styles
-        .insert(TextStyle::Monospace, FontId::monospace(13.));
+        .insert(TextStyle::Monospace, FontId::monospace(CODE_TEXT_SIZE));
     ctx.set_style_of(egui::Theme::Dark, style);
     ctx.set_theme(egui::ThemePreference::Dark);
-}
-
-#[derive(Clone, Copy)]
-pub enum Icon {
-    Play,
-    Pause,
-    Stop,
-    Restart,
-    Save,
-    Move,
-    Rotate,
-    Scale,
-    Frame,
-    Snap,
-    World,
-    Local,
-    Settings,
-    Folder,
-    Plus,
-    Back,
-    Copy,
-    More,
-}
-
-pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
-    let size = rect.width().min(rect.height()).min(48.);
-    let origin = rect.center() - Vec2::splat(size * 0.5);
-    let point = |x: f32, y: f32| origin + Vec2::new(x, y) * (size / 24.);
-    let stroke = Stroke::new(2., color);
-    let line = |coords: &[[f32; 2]]| {
-        painter.add(egui::Shape::line(
-            coords.iter().map(|p| point(p[0], p[1])).collect(),
-            stroke,
-        ));
-    };
-    match icon {
-        Icon::Play => line(&[[7., 4.], [20., 12.], [7., 20.], [7., 4.]]),
-        Icon::Pause => {
-            line(&[[8., 4.], [8., 20.]]);
-            line(&[[16., 4.], [16., 20.]]);
-        }
-        Icon::Stop => line(&[[5., 5.], [19., 5.], [19., 19.], [5., 19.], [5., 5.]]),
-        Icon::Save => {
-            line(&[
-                [4., 3.],
-                [17., 3.],
-                [21., 7.],
-                [21., 21.],
-                [3., 21.],
-                [3., 3.],
-                [4., 3.],
-            ]);
-            line(&[[7., 3.], [7., 10.], [16., 10.], [16., 3.]]);
-            line(&[[7., 21.], [7., 14.], [17., 14.], [17., 21.]]);
-        }
-        Icon::Restart | Icon::Rotate => {
-            line(&[
-                [19., 7.],
-                [15., 3.],
-                [8., 3.],
-                [3., 8.],
-                [3., 16.],
-                [8., 21.],
-                [16., 21.],
-                [21., 16.],
-            ]);
-            line(&[[13., 7.], [19., 7.], [19., 1.]]);
-        }
-        Icon::Move => {
-            line(&[[12., 2.], [12., 22.]]);
-            line(&[[2., 12.], [22., 12.]]);
-            line(&[[8., 6.], [12., 2.], [16., 6.]]);
-            line(&[[8., 18.], [12., 22.], [16., 18.]]);
-            line(&[[6., 8.], [2., 12.], [6., 16.]]);
-            line(&[[18., 8.], [22., 12.], [18., 16.]]);
-        }
-        Icon::Scale => {
-            line(&[[3., 15.], [3., 21.], [9., 21.], [9., 15.], [3., 15.]]);
-            line(&[[9., 15.], [20., 4.], [14., 4.]]);
-            line(&[[20., 4.], [20., 10.]]);
-        }
-        Icon::Frame => {
-            for (x, y, dx, dy) in [
-                (3., 3., 1., 1.),
-                (21., 3., -1., 1.),
-                (3., 21., 1., -1.),
-                (21., 21., -1., -1.),
-            ] {
-                line(&[[x + 6. * dx, y], [x, y], [x, y + 6. * dy]]);
-            }
-        }
-        Icon::Snap => {
-            line(&[
-                [4., 3.],
-                [4., 14.],
-                [8., 20.],
-                [16., 20.],
-                [20., 14.],
-                [20., 3.],
-                [15., 3.],
-                [15., 13.],
-                [12., 15.],
-                [9., 13.],
-                [9., 3.],
-                [4., 3.],
-            ]);
-        }
-        Icon::World => {
-            painter.circle_stroke(point(12., 12.), size * 0.4, stroke);
-            line(&[[3., 12.], [21., 12.]]);
-            line(&[[12., 2.5], [8., 7.], [7., 12.], [8., 17.], [12., 21.5]]);
-            line(&[[12., 2.5], [16., 7.], [17., 12.], [16., 17.], [12., 21.5]]);
-        }
-        Icon::Local => {
-            line(&[
-                [12., 2.],
-                [21., 7.],
-                [21., 17.],
-                [12., 22.],
-                [3., 17.],
-                [3., 7.],
-                [12., 2.],
-            ]);
-            line(&[[3., 7.], [12., 12.], [21., 7.]]);
-            line(&[[12., 12.], [12., 22.]]);
-        }
-        Icon::Settings => {
-            for (y, knob) in [(5., 8.), (12., 16.), (19., 8.)] {
-                line(&[[3., y], [knob - 3., y]]);
-                line(&[[knob + 3., y], [21., y]]);
-                line(&[
-                    [knob - 2., y - 2.],
-                    [knob + 2., y - 2.],
-                    [knob + 2., y + 2.],
-                    [knob - 2., y + 2.],
-                    [knob - 2., y - 2.],
-                ]);
-            }
-        }
-        Icon::Folder => line(&[
-            [2., 6.],
-            [2., 20.],
-            [22., 20.],
-            [22., 7.],
-            [11., 7.],
-            [9., 4.],
-            [2., 4.],
-            [2., 6.],
-        ]),
-        Icon::Plus => {
-            line(&[[12., 4.], [12., 20.]]);
-            line(&[[4., 12.], [20., 12.]]);
-        }
-        Icon::Back => line(&[[15., 4.], [7., 12.], [15., 20.]]),
-        Icon::Copy => {
-            line(&[[7., 7.], [21., 7.], [21., 21.], [7., 21.], [7., 7.]]);
-            line(&[[17., 3.], [3., 3.], [3., 17.]]);
-        }
-        Icon::More => {
-            for y in [5., 12., 19.] {
-                painter.circle_filled(point(12., y), size / 12., color);
-            }
-        }
-    }
 }
 
 #[derive(Clone, Default)]
@@ -286,9 +187,9 @@ pub fn icon_button_sized(
         response.rect.shrink(6.),
         icon,
         if enabled {
-            TEXT
+            icon.type_color().unwrap_or(TEXT)
         } else {
-            Color32::from_rgb(123, 135, 152)
+            DISABLED
         },
     );
     // Disabled commands still have a keyboard-reachable explanation. The
@@ -332,8 +233,8 @@ pub fn icon_button_sized(
     if focused {
         ui.painter().rect_stroke(
             response.rect.shrink(1.),
-            4,
-            Stroke::new(2., ACCENT),
+            CONTROL_RADIUS,
+            Stroke::new(2., FOCUS),
             egui::StrokeKind::Inside,
         );
     }
@@ -368,12 +269,18 @@ pub fn icon_button_sized(
 }
 
 pub fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(16.);
-    ui.label(egui::RichText::new(title).size(16.).strong());
-    ui.add_space(4.);
+    ui.add_space(BLOCK_GAP);
+    super::ui_kit::section_strip(ui, title);
+    ui.add_space(BLOCK_GAP);
 }
 
-pub fn two_line_row(ui: &mut egui::Ui, title: &str, subtitle: &str, selected: bool) -> Response {
+pub fn two_line_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    icon: Icon,
+) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.), egui::Sense::click());
     response.widget_info(|| {
@@ -384,37 +291,32 @@ pub fn two_line_row(ui: &mut egui::Ui, title: &str, subtitle: &str, selected: bo
             title,
         )
     });
-    if selected || response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            4,
-            if selected {
-                Color32::from_rgb(35, 77, 80)
-            } else {
-                RAISED
-            },
-        );
-    }
-    for (text, size, y, color) in [(title, 14., 9., TEXT), (subtitle, 12., 31., SECONDARY)] {
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            text.into(),
-            FontId::proportional(size),
-            color,
-        );
-        job.wrap.max_width = (rect.width() - 24.).max(1.);
+    super::ui_kit::list_row(ui, &response, selected);
+    paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            Pos2::new(rect.left() + 16., rect.center().y),
+            Vec2::splat(ICON_SIZE),
+        ),
+        icon,
+        icon.type_color().unwrap_or(SECONDARY),
+    );
+    for (text, font, y, color) in [
+        (title, TextStyle::Body.resolve(ui.style()), 9., TEXT),
+        (
+            subtitle,
+            TextStyle::Small.resolve(ui.style()),
+            31.,
+            SECONDARY,
+        ),
+    ] {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+        job.wrap.max_width = (rect.width() - 48.).max(1.);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let galley = ui.painter().layout_job(job);
         ui.painter()
-            .galley(rect.left_top() + Vec2::new(12., y), galley, color);
-    }
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(1.),
-            4,
-            Stroke::new(2., ACCENT),
-            egui::StrokeKind::Inside,
-        );
+            .galley(rect.left_top() + Vec2::new(36., y), galley, color);
     }
     response
 }
@@ -430,23 +332,7 @@ pub fn type_label(ui: &mut egui::Ui, icon: Icon, text: &str, selected: bool) -> 
             text,
         )
     });
-    if selected || response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            4,
-            if selected {
-                Color32::from_rgb(35, 77, 80)
-            } else {
-                RAISED
-            },
-        );
-    }
-    if selected {
-        ui.painter().line_segment(
-            [rect.left_top(), rect.left_bottom()],
-            Stroke::new(3., ACCENT),
-        );
-    }
+    super::ui_kit::list_row(ui, &response, selected);
     paint_icon(
         ui.painter(),
         egui::Rect::from_center_size(
@@ -454,10 +340,13 @@ pub fn type_label(ui: &mut egui::Ui, icon: Icon, text: &str, selected: bool) -> 
             Vec2::splat(24.),
         ),
         icon,
-        SECONDARY,
+        icon.type_color().unwrap_or(SECONDARY),
     );
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(14.), TEXT);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.into(),
+        TextStyle::Body.resolve(ui.style()),
+        TEXT,
+    );
     job.wrap.max_width = (rect.width() - 44.).max(1.);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -467,16 +356,237 @@ pub fn type_label(ui: &mut egui::Ui, icon: Icon, text: &str, selected: bool) -> 
         galley,
         TEXT,
     );
-    if response.has_focus() {
-        ui.painter()
-            .rect_stroke(rect, 4, Stroke::new(2., ACCENT), egui::StrokeKind::Inside);
-    }
     response.on_hover_text(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contrast(foreground: Color32, background: Color32) -> f64 {
+        let luminance = |color: Color32| {
+            let linear = |channel: u8| {
+                let value = f64::from(channel) / 255.;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+        };
+        assert_eq!(foreground.a(), 255);
+        assert_eq!(background.a(), 255);
+        let (a, b) = (luminance(foreground), luminance(background));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn scene_hint_fits_the_visible_team_pane_and_stays_readable_on_a_light_scene() {
+        for (width, height, scale, dragging) in [
+            (456., 503., 1., false),
+            (456., 503., 1.5, false),
+            (522., 164., 1.5, false),
+            (1100., 560., 1., false),
+            (186., 115., 1.5, true),
+        ] {
+            let ctx = egui::Context::default();
+            configure(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let pane = egui::Rect::from_min_size(Pos2::new(5., 70.), Vec2::new(width, height));
+            let tools = egui::Rect::from_min_size(pane.min, Vec2::new(120., 36.));
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(1280., 800.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let painter = ui.painter().with_clip_rect(pane);
+                    painter.rect_filled(pane, 0., Color32::WHITE);
+                    paint_scene_hint(&painter, &[tools], dragging);
+                },
+            );
+            let tag = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(b) if b.fill == CANVAS => Some(b.rect),
+                    _ => None,
+                })
+                .expect("opaque scene hint backing");
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley
+                            .text()
+                            .starts_with(if dragging { "Esc:" } else { "RMB:" }) =>
+                    {
+                        Some(t)
+                    }
+                    _ => None,
+                })
+                .expect("camera or gesture hint");
+            assert!(tag.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
+            assert!(pane.shrink(4.).contains_rect(tag) && !tools.intersects(tag));
+            assert!(contrast(text.galley.job.sections[0].format.color, CANVAS) >= 4.5);
+            if dragging {
+                assert!(text.galley.text().contains("release LMB: apply"));
+            } else {
+                assert!(text.galley.text().contains("Shift+MMB pan"));
+                assert!(text.galley.text().ends_with("F focus"));
+                if width == 456. {
+                    assert!(
+                        text.galley.rows.len() > 1,
+                        "Team's narrow pane needs a second line"
+                    );
+                }
+            }
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn islands_selected_controls_paint_readable_text_and_distinct_keyboard_focus() {
+        for kind in 0..4 {
+            let ctx = egui::Context::default();
+            configure(&ctx);
+            let mut response = None;
+            let draw = |ui: &mut egui::Ui| match kind {
+                0 => ui.selectable_label(true, "Selected control"),
+                1 => two_line_row(ui, "Selected control", "Details", true, Icon::Module),
+                2 => type_label(ui, Icon::Folder, "Selected control", true),
+                _ => icon_button(ui, Icon::Play, "Selected control", true, true),
+            };
+            let input = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(480., 240.))),
+                focused: true,
+                ..Default::default()
+            };
+            ctx.run_ui(input(), |ui| response = Some(draw(ui)))
+                .drop_without_applying_deltas();
+            let id = response.take().unwrap().id;
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            let output = ctx.run_ui(input(), |ui| {
+                response = Some(draw(ui));
+            });
+            let response = response.unwrap();
+            assert!(response.has_focus(), "control {kind}");
+            let background = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == SELECTION && rect.rect.contains(response.rect.center()) =>
+                {
+                    Some(rect.fill)
+                }
+                _ => None,
+            });
+            let background = background.expect("The actual selected background must be painted");
+            let focus = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.stroke.color == FOCUS
+                        && response.rect.expand(2.).contains_rect(rect.rect) =>
+                {
+                    Some(rect.stroke.color)
+                }
+                _ => None,
+            });
+            assert!(contrast(focus.expect("Painted focus ring"), background) >= 3.);
+            if kind != 3 {
+                let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Selected control" => {
+                        let color = text.galley.job.sections[0].format.color;
+                        Some(
+                            text.override_text_color
+                                .unwrap_or(if color == Color32::PLACEHOLDER {
+                                    text.fallback_color
+                                } else {
+                                    color
+                                }),
+                        )
+                    }
+                    _ => None,
+                });
+                assert!(contrast(text.expect("Painted selected text"), background) >= 4.5);
+            }
+            output.drop_without_applying_deltas();
+        }
+        // Primary buttons use a white inset marker over the darker blue fill.
+        assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
+    }
+
+    #[test]
+    fn islands_configuration_keeps_font_choice_and_zoom_separate() {
+        let ctx = egui::Context::default();
+        ctx.set_zoom_factor(1.5);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .drop_without_applying_deltas();
+        for size in [12., 13., 14., f32::NAN, 0., 100.] {
+            configure_with_body_size(&ctx, size);
+            let expected = if (12. ..=14.).contains(&size) {
+                size
+            } else {
+                DEFAULT_BODY_SIZE
+            };
+            let style = ctx.style_of(egui::Theme::Dark);
+            assert_eq!(style.text_styles[&TextStyle::Body].size, expected);
+            assert_eq!(style.text_styles[&TextStyle::Button].size, expected);
+            assert_eq!(ctx.zoom_factor(), 1.5);
+        }
+        configure(&ctx);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).text_styles[&TextStyle::Body].size,
+            14.
+        );
+    }
+
+    #[test]
+    fn islands_visuals_match_the_design_tokens() {
+        let tokens: serde_json::Value =
+            serde_json::from_str(include_str!("../../../docs/editor-ui-islands-tokens.json"))
+                .unwrap();
+        let ctx = egui::Context::default();
+        configure(&ctx);
+        let style = ctx.style_of(egui::Theme::Dark);
+        let visuals = &style.visuals;
+        for (token, actual) in [
+            ("frame", visuals.window_fill),
+            ("island", visuals.panel_fill),
+            ("strip", visuals.faint_bg_color),
+            ("field", visuals.text_edit_bg_color()),
+            ("control_border", visuals.widgets.inactive.bg_stroke.color),
+            ("selection", visuals.selection.bg_fill),
+            ("text", visuals.selection.stroke.color),
+            ("link", visuals.widgets.active.bg_stroke.color),
+            ("on_accent", ON_ACCENT),
+            ("text", visuals.text_color()),
+            ("text_muted", visuals.weak_text_color()),
+            ("link", visuals.hyperlink_color),
+            ("warning", visuals.warn_fg_color),
+            ("error", visuals.error_fg_color),
+        ] {
+            let expected = tokens["color"][token]["value"].as_str().unwrap();
+            assert_eq!(
+                format!("#{:02X}{:02X}{:02X}", actual.r(), actual.g(), actual.b()),
+                expected,
+                "{token}"
+            );
+        }
+        assert_eq!(visuals.widgets.inactive.weak_bg_fill, Color32::TRANSPARENT);
+        assert_eq!(visuals.widgets.open, visuals.widgets.active);
+        assert_eq!(
+            visuals.widgets.inactive.corner_radius,
+            egui::CornerRadius::same(tokens["shape"]["control_radius"].as_u64().unwrap() as u8)
+        );
+        assert_eq!(
+            style.spacing.interact_size.y,
+            tokens["metrics"]["button_height"].as_f64().unwrap() as f32
+        );
+    }
+
     #[test]
     fn escape_dismisses_hover_and_focus_help_until_both_leave() {
         for enabled in [true, false] {
