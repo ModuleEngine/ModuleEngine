@@ -4472,8 +4472,11 @@ mod tests {
         let modal = |editor: &mut Editor, ui: &mut egui::Ui| editor.draw_workflow_modals(ui.ctx());
         test_panel_frame(&mut editor, &ctx, vec![], modal);
         let guard = test_panel_frame(&mut editor, &ctx, vec![], modal);
-        text_center(&guard, "Unsaved changes");
+        text_center(&guard, "Save before quitting?");
         click_test_panel(&mut editor, &ctx, "Cancel", modal);
+        assert!(!editor.workflow.blocks_document_edits());
+        assert!(editor.game_workbench.has_inspector_drafts());
+        assert_eq!(editor.document, applied);
 
         click_test_panel(&mut editor, &ctx, "Discard Inspector drafts", inspector);
         assert_eq!(editor.document, applied);
