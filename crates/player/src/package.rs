@@ -82,6 +82,55 @@ pub fn reserved_rust_path(relative: &str) -> bool {
         || matches!(leaf, "cargo.toml" | "cargo.lock" | "worker.exe")
 }
 
+pub fn shader_source_path(relative: &str) -> bool {
+    let name = relative.to_ascii_lowercase();
+    name.ends_with(".hlsl") || name.ends_with(".hlsli")
+}
+
+/// Opaque project fields can also hold a literal shader, outside the source
+/// maps. Recognize HLSL entry-point syntax without treating a mention of a
+/// shader, a filename or a system semantic on its own as a source program.
+fn embedded_shader(text: &str) -> bool {
+    if !text.contains('{') || !text.contains('}') || !text.contains('(') || !text.contains(')') {
+        return false;
+    }
+    text.split(':').skip(1).any(|tail| {
+        tail.trim_start()
+            .get(..3)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sv_"))
+    }) || text.split('[').skip(1).any(|tail| {
+        tail.trim_start()
+            .get(.."numthreads".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("numthreads"))
+    })
+}
+
+/// Check the decoded wire tree, including extension payloads that a typed
+/// reader could ignore. Reject additional source maps instead of deleting
+/// somebody else's JSON when producing the game.
+pub fn validate_shader_free_project(value: &serde_json::Value) -> Result<(), String> {
+    match value {
+        serde_json::Value::Object(object) => {
+            for (key, child) in object {
+                if key == "shader_sources" && !child.as_object().is_some_and(|map| map.is_empty()) {
+                    return Err("Player project contains HLSL in shader_sources; re-export the project with compiled shaders".into());
+                }
+                validate_shader_free_project(child)?;
+            }
+        }
+        serde_json::Value::Array(array) => {
+            for child in array {
+                validate_shader_free_project(child)?;
+            }
+        }
+        serde_json::Value::String(text) if embedded_shader(text) => {
+            return Err("Player project contains embedded shader source in a text field; re-export without HLSL".into());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
     let descriptor =
         fs::read(resolve_relative(root, "player.json")?).map_err(|error| error.to_string())?;
@@ -121,6 +170,11 @@ fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
                 "Player paths must be normalized and distinct on Windows: {relative}"
             ));
         }
+        if shader_source_path(relative) {
+            return Err(format!(
+                "Player cannot contain HLSL source files: {relative}; re-export the game"
+            ));
+        }
         if reserved_rust_path(relative) {
             return Err(format!(
                 "Retired Custom Rust workers and Rust sources are not supported in Player: {relative}"
@@ -135,15 +189,33 @@ fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
                 "Player file needs a lowercase SHA-256 hash: {relative}"
             ));
         }
-        let path = resolve_relative(root, relative)?;
+        let shader_artifact = relative == "spirv.json" || relative.starts_with(".spirv/");
+        let path = resolve_relative(root, relative).map_err(|error| {
+            if shader_artifact {
+                format!("Missing Player shader {relative}: {error}; re-export the game")
+            } else {
+                error
+            }
+        })?;
         let actual = if relative == &project {
             let bytes = fs::read(path).map_err(|error| error.to_string())?;
             let digest = hash_bytes(&bytes);
             project_bytes = Some(bytes);
             digest
         } else {
-            hash_file(&path)?
+            hash_file(&path).map_err(|error| {
+                if shader_artifact {
+                    format!("Cannot read Player shader {relative}: {error}; re-export the game")
+                } else {
+                    error
+                }
+            })?
         };
+        if actual != *hash && shader_artifact {
+            return Err(format!(
+                "Player file changed or corrupt: {relative}; re-export the game"
+            ));
+        }
         if actual != *hash {
             return Err(format!("Player file changed or corrupt: {relative}"));
         }
@@ -201,13 +273,32 @@ pub fn validate_package_metadata(root: &Path) -> Result<GraphDocument, String> {
     let checked = read_checked_files(root)?;
     let features = checked.manifest.native_features.iter().cloned().collect();
     let composition = crate::composition_for_features(root, &features)?;
-    validate_package_contents_with(root, &checked, &composition)
+    validate_package_contents_with(root, &checked, &composition, RenderCheck::Declared)
+}
+
+enum RenderCheck {
+    /// An inventory check must verify the delivery of any declared viewport.
+    Declared,
+    /// A simulation may omit all graphics files. Partial deliveries still fail.
+    Headless,
+}
+
+fn declares_viewport(
+    document: &GraphDocument,
+    composition: &module_engine_core::CompositionContext,
+) -> bool {
+    document.root.nodes.iter().any(|node| {
+        composition
+            .modules
+            .has_role(&node.module, module_engine_core::ModuleRole::ViewportOutput)
+    })
 }
 
 fn validate_package_contents_with(
     root: &Path,
     checked: &CheckedFiles,
     composition: &module_engine_core::CompositionContext,
+    render: RenderCheck,
 ) -> Result<GraphDocument, String> {
     let manifest = &checked.manifest;
     if root.join("scripts").exists() {
@@ -220,6 +311,10 @@ fn validate_package_contents_with(
     }
     // Parse exactly the bytes covered by the project entry, even if the
     // pathname has been replaced since the file was opened.
+    validate_shader_free_project(
+        &serde_json::from_slice(&checked.project_bytes)
+            .map_err(|error| format!("Player project: {error}"))?,
+    )?;
     let document: GraphDocument = serde_json::from_slice(&checked.project_bytes)
         .map_err(|error| format!("Player project: {error}"))?;
     if document.schema_version != SCHEMA_VERSION {
@@ -243,6 +338,29 @@ fn validate_package_contents_with(
     // Every normalized file was streamed against this inventory above.
     // Check the asset IDs, declarations and dependencies against that same read.
     assets.check_inventory(&manifest.files)?;
+    // An incomplete inventory cannot opt the application out of its graph's
+    // delivery contract by omitting both the catalog and the shader directory.
+    let check_graph = match render {
+        RenderCheck::Declared => declares_viewport(&document, composition),
+        RenderCheck::Headless => false,
+    };
+    if check_graph || root.join("spirv.json").exists() || root.join(".spirv").exists() {
+        let route = composition.modules.render_route(&document)?;
+        let adapter = composition
+            .modules
+            .renderer_adapter(&route.renderer.module)
+            .ok_or("Missing renderer delivery adapter")?;
+        if let Some(cache) = adapter.delivery().shader_cache
+            && !root.join(cache).is_dir()
+        {
+            return Err(format!(
+                "Player requires its sealed {cache} artifacts. Source compilation is unavailable. Please re-export the game."
+            ));
+        }
+        adapter
+            .validate_delivery(route.renderer, root, &manifest.files)
+            .map_err(|error| error.to_string())?;
+    }
     Ok(document)
 }
 
@@ -259,7 +377,7 @@ pub fn validate_package_with_inventory(
     accept: impl FnOnce(&GraphDocument, &BTreeMap<String, String>) -> Result<(), String>,
 ) -> Result<GraphDocument, String> {
     let composition = crate::composition_at(root)?;
-    let (document, receipt) = validate_binary(root, &composition)?;
+    let (document, receipt) = validate_binary(root, &composition, RenderCheck::Declared)?;
     accept(&document, &receipt.files)?;
     Ok(document)
 }
@@ -271,12 +389,13 @@ pub fn validate_package_with_composition(
     root: &Path,
     composition: &module_engine_core::CompositionContext,
 ) -> Result<GraphDocument, String> {
-    validate_binary(root, composition).map(|(document, _)| document)
+    validate_binary(root, composition, RenderCheck::Declared).map(|(document, _)| document)
 }
 
 fn validate_binary(
     root: &Path,
     composition: &module_engine_core::CompositionContext,
+    render: RenderCheck,
 ) -> Result<(GraphDocument, PackageReceipt), String> {
     let checked = read_checked_files(root)?;
     let features: BTreeSet<_> = checked.manifest.native_features.iter().cloned().collect();
@@ -286,7 +405,7 @@ fn validate_binary(
             crate::compiled_features()
         ));
     }
-    let document = validate_package_contents_with(root, &checked, composition)?;
+    let document = validate_package_contents_with(root, &checked, composition, render)?;
     Ok((document, checked.into_receipt()))
 }
 
@@ -428,7 +547,12 @@ fn build_with_services(
     services: impl FnOnce() -> Result<module_engine_host_services::HostServiceRegistry, String>,
 ) -> Result<(GameHost, PackageReceipt), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let (document, receipt) = validate_binary(&root, &composition)?;
+    let check = if headless {
+        RenderCheck::Headless
+    } else {
+        RenderCheck::Declared
+    };
+    let (document, receipt) = validate_binary(&root, &composition, check)?;
     accept(&document, &receipt.files)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
@@ -447,17 +571,10 @@ fn build_with_services(
         };
         RenderMode::Headless { world_node: world }
     } else {
-        let route = composition.modules.render_route(&document)?;
-        let adapter = composition
-            .modules
-            .renderer_adapter(&route.renderer.module)
-            .ok_or("Missing renderer delivery adapter")?;
-        if let Some(cache) = adapter.delivery().shader_cache
-            && !root.join(cache).is_dir()
-        {
-            return Err(format!(
-                "Player requires its sealed {cache} artifacts; source compilation is unavailable"
-            ));
+        // A world-only package can pass inventory validation. Give the game
+        // its policy decision before requiring a target for a graphical run.
+        if !declares_viewport(&document, &composition) {
+            return Err("Runtime requires exactly one viewport.output".into());
         }
         RenderMode::Graph
     };
@@ -775,6 +892,21 @@ mod tests {
         assert!(!state.exists());
         assert_eq!(fs::read(&project).unwrap(), original);
 
+        let mut accepted = false;
+        let no_viewport = build_with_services(
+            &fixture.root,
+            false,
+            true,
+            crate::composition_at(&fixture.root).unwrap(),
+            |_, _| {
+                accepted = true;
+                Ok(())
+            },
+            || panic!("a graphical launch without a viewport must not start services"),
+        );
+        assert!(accepted);
+        assert!(no_viewport.err().unwrap().contains("viewport.output"));
+
         fs::write(&project, b"{}").unwrap();
         assert!(
             build_checked_package_host(&fixture.root, true, false, None, |_| {
@@ -844,7 +976,13 @@ mod tests {
 
         // This call may use only its owned bytes. A second validation must
         // start at the filesystem boundary and reject the new file.
-        let first = validate_package_contents_with(&fixture.root, &checked, &composition).unwrap();
+        let first = validate_package_contents_with(
+            &fixture.root,
+            &checked,
+            &composition,
+            RenderCheck::Declared,
+        )
+        .unwrap();
         assert_eq!(first, fixture.document);
         assert!(
             validate_package(&fixture.root)
@@ -1134,6 +1272,9 @@ mod tests {
     #[test]
     fn native_artifacts_must_be_covered_by_manifest_hashes() {
         let mut fixture = Fixture::new();
+        // A shader directory also selects renderer validation. Provide a
+        // software render route so this test isolates file inventory checks.
+        fixture.add_render_graph();
         for folder in [".spirv", "assets"] {
             fs::create_dir(fixture.root.join(folder)).unwrap();
             let relative = format!("{folder}/unsealed.bin");
@@ -1571,6 +1712,42 @@ mod tests {
         assert!(!fixture.root.join(".work").exists());
     }
 
+    #[test]
+    fn sealed_player_rejects_source_paths_and_nested_shader_payloads() {
+        for name in ["passes/A.HlSl", "assets/gpu/lighting.HLSLI"] {
+            assert!(shader_source_path(name));
+        }
+        assert!(!shader_source_path("assets/image.hlsl.png"));
+        for value in [
+            json!({"shader_sources":{"a":"text"}}),
+            json!({"engine_profile":{"blueprint":{"shader_sources":{"a":"text"}}}}),
+            json!({"extension":[{"archived":{"shader_sources":{"unknown":"text"}}}]}),
+        ] {
+            assert!(
+                validate_shader_free_project(&value)
+                    .unwrap_err()
+                    .contains("shader_sources")
+            );
+        }
+        for text in [
+            "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv,0,1); }",
+            "[numthreads(1, 1, 1)] void run() {}",
+            "[ NuMtHrEaDs(1, 1, 1)] void run() {}",
+        ] {
+            let nested =
+                json!({"properties":{"inactive":{"global":{"owner":{"notes":{"body":text}}}}}});
+            assert!(
+                validate_shader_free_project(&nested)
+                    .unwrap_err()
+                    .contains("embedded shader source")
+            );
+        }
+        assert!(
+            validate_shader_free_project(&json!({"label":"HLSL (SV_Target)","shader_sources":{}}))
+                .is_ok()
+        );
+    }
+
     #[cfg(feature = "vulkan")]
     #[test]
     fn headless_package_does_not_construct_its_selected_vulkan_renderer_or_compile_shaders() {
@@ -1596,14 +1773,35 @@ mod tests {
         assert_eq!(report["services"], json!({}));
         assert_eq!(report["state"]["tick"], json!(3));
         assert!(!fixture.root.join(".spirv").exists());
+        assert!(!fixture.root.join("spirv.json").exists());
+        // A valid file list with neither shader entry must still fail the
+        // Editor check and the native application's --check-content path.
+        let metadata_error = validate_package_metadata(&fixture.root).unwrap_err();
+        assert!(metadata_error.contains("sealed .spirv artifacts"));
+        assert!(metadata_error.contains("re-export"));
+        assert_eq!(
+            validate_package_with_inventory(&fixture.root, |_, _| {
+                panic!("missing graphics must fail before application policy")
+            })
+            .unwrap_err(),
+            metadata_error
+        );
         assert!(!fixture.root.join(".work").exists());
         assert!(!fixture.root.join("tools").exists());
-        let error = match build_package_host(&fixture.root, false, false) {
+        let error = match build_checked_package_host(&fixture.root, false, false, None, |_| {
+            panic!("invalid Vulkan delivery must fail before the game sees the package")
+        }) {
             Ok(_) => panic!("Unsealed Vulkan package constructed a native renderer"),
             Err(error) => error,
         };
-        assert!(error.contains("sealed .spirv artifacts"), "{error}");
+        assert_eq!(error, metadata_error);
         assert_eq!(fs::read(fixture.root.join("project.json")).unwrap(), before);
+        assert!(!fixture.root.join(".work").exists());
+
+        fs::create_dir(fixture.root.join(".spirv")).unwrap();
+        let partial = verify_package(&fixture.root, None, true).unwrap_err();
+        assert!(partial.contains("spirv.json is missing"), "{partial}");
+        assert!(partial.contains("re-export"), "{partial}");
         assert!(!fixture.root.join(".work").exists());
     }
 

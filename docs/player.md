@@ -279,11 +279,15 @@ source maps without rewriting the document. It also refuses the former reserved
 to a native Cargo game and rebuilt; loading is not a migration or hot-compilation
 operation. Player never borrows a compiler or SDK from an author checkout.
 
-Player and Team share working-graph preparation. Before selecting native features and dependencies, export validates the authored profile and pins, then retains nodes leading to outputs, recursively processes nested graphs, and retains used HLSL sources. Scheduled game systems are retained regardless of graphical output. A connected but disabled pass is also retained: the game may enable it through a permitted setting. Unused archived HLSL does not force the distribution to look for its include files.
+Team and Player share preparation of the working graph. Export validates the authored profile and pins, follows nested graphs to outputs and keeps scheduled game systems and connected passes, including disabled passes that settings can enable. Only active source dependencies are resolved. An explicitly enabled Vulkan capability can coexist with an active software renderer without triggering shader compilation for that renderer.
 
-The Engine profile, exact locks, and explicitly selected enabled modules are not rewritten. Explicitly enabled Vulkan may therefore remain a native capability with an active software renderer; that capability alone does not trigger Vulkan compilation of the software-renderer graph. The package is checked with the actual selected native feature set before building; runtime does not repair an incomplete distribution during loading.
+Team retains authoring inputs. Player export first compiles the selected shaders. Its runtime copy carries empty `shader_sources` maps in both the graph document and the Engine blueprint. If the blueprint held source text, export derives fingerprints for the stripped blueprint and its lock after checking the original pair. The profile ID, version, bindings, module and schema pins, SDK identity and authored files stay intact. Hidden source maps are rejected. Runtime never repairs a broken lock.
 
-The destination directory must be new or empty. Export creates Player.exe, project.json, player.json with checksums, model/material/audio dependencies, and `.spirv` for the selected graphs. The installed renderer declares the sealed shader cache and texture baking it needs. Vulkan provides SPIR-V and the material mip chains stored under `.textures`. The copied package launches from its own files on another Windows machine. [Material export](content.md#surface-materials).
+Choose a new or empty directory. Export writes the native executable, `project.json`, the `player.json` inventory and the required game resources. Vulkan adds `.textures/` for material mip chains, `spirv.json` and the compiled programs in `.spirv/`. The packaged game resolves [variant IDs](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши) without shader sources, include files or a compiler. See [material export](content.md#surface-materials).
+
+The Editor package check and Native Garden's `--check-content` inspect the declared viewport before starting any services. A Vulkan game fails this check even if both shader locations and their inventory entries were removed. Re-export the game to restore them. Software rendering needs no game shader catalog. An explicit `--headless-check` can run a simulation with no shader delivery at all, but still checks any supplied shader files.
+
+The game sees the validated document and its file inventory before a graphical launch requires a viewport. This lets the game reject a world-only package with its own explanation. If it accepts the package, a graphical launch still stops before services start when the viewport is missing. An invalid delivery for a declared viewport fails validation before game policy runs.
 
 The exported README describes launch requirements and directs players to the
 selected game's on-screen controls. Escape and restart actions belong to that
@@ -299,7 +303,7 @@ HLSL include roots come from the selected backend. A native game build uses its
 explicit source/SDK pins; ordinary play has no compile root. Normalized paths,
 Windows case aliases and collisions between game assets and backend files are
 checked before copying. `Player.exe`, `project.json`, `player.json`, `README.txt`,
-`.spirv`, `.textures` and retired worker paths are reserved package locations.
+`spirv.json`, `.spirv`, `.textures` and retired worker paths are reserved package locations.
 
 ### How Player checks a package
 
@@ -337,7 +341,9 @@ python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
 
 Each profile describes a specific fixture. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources, no retired Rust sources and empty shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
 
-The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
+The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. The checker rejects a stock Forward shader signature in the executable. It verifies typed shader IDs, variant uniqueness and SPIR-V hashes. Both export and load reject non-empty shader maps and recognizable HLSL entry points in decoded project string values. These checks cannot rule out arbitrary or encoded source text. This check complements the package loader and execution tests.
+
+The check treats a decoded string as shader code if it contains all four characters `{`, `}`, `(`, `)` and either `:` followed by `SV_` or `[` followed by `numthreads`. The marker ignores ASCII case and allows whitespace after the delimiter. A plain mention of `SV_Target` passes. An example program in a help string can also trigger rejection. Keep such examples in authoring documentation.
 
 Native reference deliveries contain no author-written Rust source or script
 worker metadata. The checker rejects those retired package forms; a historical

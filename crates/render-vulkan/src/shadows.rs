@@ -69,29 +69,23 @@ fn depth_pipeline(
     let device = &renderer.device;
     let modules = shaders
         .iter()
-        .map(
-            |&Shader {
-                 source,
-                 entry,
-                 profile,
-             }| {
-                let shader =
-                    crate::compile_hlsl_at(&renderer.resource_root, source, entry, profile)?;
-                // SAFETY: The shader code lives through creation and the wrapper destroys its module.
-                let module = unsafe {
-                    device.create_shader_module(
-                        &vk::ShaderModuleCreateInfo::default().code(&shader.words),
-                        None,
-                    )
-                }
-                .map_err(VulkanError::api("create shadow shader module"))?;
-                Ok::<_, VulkanError>((
-                    OwnedShaderModule(device, module),
-                    CString::new(entry).unwrap(),
-                    profile,
-                ))
-            },
-        )
+        .map(|&request| {
+            let Shader { entry, profile, .. } = request;
+            let shader = renderer.shaders.fixed(request)?;
+            // SAFETY: The shader code lives through creation and the wrapper destroys its module.
+            let module = unsafe {
+                device.create_shader_module(
+                    &vk::ShaderModuleCreateInfo::default().code(&shader.words),
+                    None,
+                )
+            }
+            .map_err(VulkanError::api("create shadow shader module"))?;
+            Ok::<_, VulkanError>((
+                OwnedShaderModule(device, module),
+                CString::new(entry).unwrap(),
+                profile,
+            ))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let stages: Vec<_> = modules
         .iter()

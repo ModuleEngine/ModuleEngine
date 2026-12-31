@@ -166,6 +166,28 @@ impl EngineLock {
         Ok(())
     }
 
+    /// Derive the runtime lock from a validated profile whose shader text was
+    /// removed. No installed modules, SDK or schema data are looked up here.
+    pub fn for_player_profile(
+        &self,
+        authored: &ProfileIdentity,
+        runtime: ProfileIdentity,
+        versions: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        self.validate_profile(authored)?;
+        self.validate_integrity(versions)?;
+        runtime.validate()?;
+        if (authored.id.as_str(), authored.version.as_str())
+            != (runtime.id.as_str(), runtime.version.as_str())
+        {
+            return Err("A Player projection cannot select a different Engine profile".into());
+        }
+        let mut result = self.clone();
+        result.profile = runtime;
+        result.lock_fingerprint = result.fingerprint(versions)?;
+        Ok(result)
+    }
+
     /// Seal an explicit provider choice without updating unrelated or conflicting pins.
     pub fn bind_provider(
         &self,

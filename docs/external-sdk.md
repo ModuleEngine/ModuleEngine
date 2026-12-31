@@ -191,7 +191,10 @@ The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
 `module_engine_player::run_host_with_ui`. The software renderer draws the scene on the CPU.
 The native Player window requires a Vulkan-capable device and driver for
-presentation. To check the simulation without opening a window, run the EXE
+presentation. Its UI uses built-in shaders. This software scene ships without
+`spirv.json` or `.spirv/`. A game that actually uses a Vulkan render graph
+still requires its exported shader catalog and matching artifacts.
+To check the simulation without opening a window, run the EXE
 without arguments. This check does not measure frame rate or when the image
 appears on screen.
 
@@ -332,8 +335,10 @@ with that same author and exact source SHA. The second route accepts only the
 successful, source-bound first delivery and its complete file inventories. It
 relocates A, B and A-data, removes SDK/Cargo locators from the launch environment
 and opens their real native Player windows. The stock `EFRAME_SCREENSHOT_TO`
-path captures after two submissions and exits normally. Inspect the object's
-colors in A and A-data; a different UI alone does not establish the data change.
+path captures after two submissions and exits normally. For A and A-data,
+the check requires the red component to drop from highest to lowest while
+green and blue stay unchanged on the central object. Matching pixels must
+cover at least 1% of the frame. Inspect the two object colors as well.
 These captures do not establish OS display timing or physical input.
 
 A successful source-only check is not evidence of Cargo

@@ -1,5 +1,5 @@
 //! Native Vulkan surfaces for the shared Editor and Player graphics device.
-use super::{InstanceLifetime, VulkanRenderer};
+use super::{InstanceLifetime, RenderDevice};
 use crate::{DeviceCapabilities, VulkanError};
 use ash::vk;
 use std::{path::PathBuf, sync::Arc};
@@ -70,8 +70,7 @@ impl Drop for Surface {
 }
 
 pub struct EditorDevice {
-    meshlets: bool,
-    renderer: VulkanRenderer,
+    device: RenderDevice,
     surface: Surface,
 }
 
@@ -89,14 +88,15 @@ pub struct EditorDeviceHandles<'a> {
 }
 
 impl EditorDevice {
-    /// Initialize the R2 renderer for a native window.
+    /// Open a presentation device. The UI has its own built-in shaders.
+    /// Only a game or scene renderer created from the target needs graph assets.
     ///
     /// # Safety
     ///
     /// The handles must describe the same live window and remain valid until
     /// this owner drops. Retire GPU work and destroy borrowed resources first.
     pub unsafe fn for_window(
-        resource_root: PathBuf,
+        _resource_root: PathBuf,
         display: raw_window_handle::RawDisplayHandle,
         window: raw_window_handle::RawWindowHandle,
         meshlets: bool,
@@ -113,13 +113,8 @@ impl EditorDevice {
         let instance = Arc::new(InstanceLifetime::new(&extensions)?);
         // SAFETY: The display and window obey this constructor's lifetime contract.
         let surface = unsafe { Surface::new(instance.clone(), display, window) }?;
-        let renderer =
-            VulkanRenderer::new_with_instance(resource_root, instance, meshlets, Some(&surface))?;
-        Ok(Self {
-            renderer,
-            surface,
-            meshlets,
-        })
+        let device = RenderDevice::create(instance, meshlets, Some(&surface))?;
+        Ok(Self { device, surface })
     }
 
     /// Attach a second window on the same display to the root's presentation device.
@@ -137,8 +132,8 @@ impl EditorDevice {
         // SAFETY: Surface and physical device belong to the same live instance.
         let supported = unsafe {
             surface.loader.get_physical_device_surface_support(
-                self.renderer.physical,
-                self.renderer.family,
+                self.device.physical,
+                self.device.capabilities.graphics_family,
                 surface.raw,
             )
         }
@@ -153,29 +148,23 @@ impl EditorDevice {
 
     pub fn target(&self) -> super::WindowTarget {
         super::WindowTarget {
-            device: super::RenderDevice {
-                meshlets: self.meshlets,
-                context: self.renderer.context.clone(),
-                physical: self.renderer.physical,
-                capabilities: self.renderer.capabilities,
-                timestamp_valid_bits: self.renderer.timestamp_valid_bits,
-            },
+            device: self.device.clone(),
             scheduling: super::WindowScheduling::Default,
         }
     }
 
     pub fn handles(&self) -> EditorDeviceHandles<'_> {
         EditorDeviceHandles {
-            queue_access: &self.renderer.context.queue_access,
+            queue_access: &self.device.context.queue_access,
             instance: &self.surface.instance.raw,
-            device: &self.renderer.device,
-            physical: self.renderer.physical,
-            queue: self.renderer.queue,
-            family: self.renderer.family,
+            device: &self.device.context.device,
+            physical: self.device.physical,
+            queue: self.device.graphics_queue(),
+            family: self.device.capabilities.graphics_family,
             surface_loader: &self.surface.loader,
             surface: self.surface.raw,
-            capabilities: &self.renderer.capabilities,
-            producer_slots: self.renderer.slots.len(),
+            capabilities: &self.device.capabilities,
+            producer_slots: self.device.producer_slots(),
         }
     }
 }

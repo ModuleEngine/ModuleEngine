@@ -251,6 +251,20 @@ impl RendererAdapter for VulkanAdapter {
         .map_err(RendererError::backend)
     }
 
+    fn validate_delivery(
+        &self,
+        node: &Node,
+        root: &std::path::Path,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), RendererError> {
+        crate::compiler::validate_delivery(
+            renderer_graph(node).map_err(RendererError::backend)?,
+            root,
+            files,
+        )
+        .map_err(RendererError::backend)
+    }
+
     fn dependency_revision(
         &self,
         node: &Node,

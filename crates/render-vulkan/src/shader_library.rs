@@ -3,6 +3,15 @@
 use crate::graph::LightingModel;
 use std::sync::LazyLock;
 
+// A production Player does not embed the authoring library. Keep the same
+// graph metadata and entry points in both builds.
+#[cfg(not(feature = "shader-authoring"))]
+macro_rules! asset {
+    ($file:literal) => {
+        ""
+    };
+}
+#[cfg(feature = "shader-authoring")]
 macro_rules! asset {
     ($file:literal) => {
         include_str!(concat!("../../../assets/gpu/", $file))
@@ -82,22 +91,25 @@ pub(crate) fn surface_library(model: LightingModel) -> &'static str {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Shader<'a> {
+    pub program: &'static str,
     pub source: &'a str,
     pub entry: &'a str,
     pub profile: &'static str,
 }
 
 impl<'a> Shader<'a> {
-    pub(crate) const fn vertex(source: &'a str, entry: &'a str) -> Self {
+    pub(crate) const fn vertex(program: &'static str, source: &'a str, entry: &'a str) -> Self {
         Self {
+            program,
             source,
             entry,
             profile: "vs_6_0",
         }
     }
 
-    const fn compute(source: &'a str, entry: &'a str) -> Self {
+    const fn compute(program: &'static str, source: &'a str, entry: &'a str) -> Self {
         Self {
+            program,
             source,
             entry,
             profile: "cs_6_0",
@@ -105,12 +117,14 @@ impl<'a> Shader<'a> {
     }
 }
 
-pub(crate) const FORWARD_VERTEX: Shader<'static> = Shader::vertex(Source::Forward.text(), "mainVS");
+pub(crate) const FORWARD_VERTEX: Shader<'static> =
+    Shader::vertex("Forward", Source::Forward.text(), "mainVS");
 pub(crate) const FULLSCREEN_VERTEX: Shader<'static> =
-    Shader::vertex(Source::Fullscreen.text(), "mainVS");
+    Shader::vertex("Fullscreen", Source::Fullscreen.text(), "mainVS");
 pub(crate) const RESIDENT_VERTEX: Shader<'static> =
-    Shader::vertex(Source::ResidentScene.text(), "mainVS");
+    Shader::vertex("ResidentScene", Source::ResidentScene.text(), "mainVS");
 pub(crate) const CULLED_VERTEX: Shader<'static> = Shader::vertex(
+    "CulledVertex",
     concat!(
         "#define MODULE_ENGINE_GPU_CULLING 1\n",
         asset!("resident_scene.hlsl")
@@ -119,6 +133,7 @@ pub(crate) const CULLED_VERTEX: Shader<'static> = Shader::vertex(
 );
 
 pub(crate) const LIGHT_GRID: Shader<'static> = Shader::compute(
+    "LightGrid",
     concat!(
         "#define MODULE_ENGINE_BUILD_LIGHT_GRID 1\n",
         asset!("cluster_lights.hlsli"),
@@ -129,15 +144,22 @@ pub(crate) const LIGHT_GRID: Shader<'static> = Shader::compute(
 );
 
 pub(crate) const CLASSIFY: Shader<'static> =
-    Shader::compute(Source::SceneCulling.text(), "classify");
-pub(crate) const SCAN: Shader<'static> = Shader::compute(Source::SceneCulling.text(), "scanGroups");
-pub(crate) const COMPACT: Shader<'static> = Shader::compute(Source::SceneCulling.text(), "compact");
-pub(crate) const OCCLUSION: Shader<'static> =
-    Shader::compute(Source::SceneCulling.text(), "classifyOcclusion");
-pub(crate) const REDUCE_DEPTH: Shader<'static> = Shader::compute(Source::HiZ.text(), "reduceDepth");
-pub(crate) const REDUCE_MIP: Shader<'static> = Shader::compute(Source::HiZ.text(), "reduceMip");
+    Shader::compute("SceneCulling", Source::SceneCulling.text(), "classify");
+pub(crate) const SCAN: Shader<'static> =
+    Shader::compute("SceneCulling", Source::SceneCulling.text(), "scanGroups");
+pub(crate) const COMPACT: Shader<'static> =
+    Shader::compute("SceneCulling", Source::SceneCulling.text(), "compact");
+pub(crate) const OCCLUSION: Shader<'static> = Shader::compute(
+    "SceneCulling",
+    Source::SceneCulling.text(),
+    "classifyOcclusion",
+);
+pub(crate) const REDUCE_DEPTH: Shader<'static> =
+    Shader::compute("HiZ", Source::HiZ.text(), "reduceDepth");
+pub(crate) const REDUCE_MIP: Shader<'static> =
+    Shader::compute("HiZ", Source::HiZ.text(), "reduceMip");
 pub(crate) const SEED_DEPTH: Shader<'static> =
-    Shader::vertex(Source::ResidentScene.text(), "depthVS");
+    Shader::vertex("ResidentScene", Source::ResidentScene.text(), "depthVS");
 pub(crate) const CULLING: [Shader<'static>; 7] = [
     CLASSIFY,
     SCAN,
@@ -148,15 +170,23 @@ pub(crate) const CULLING: [Shader<'static>; 7] = [
     SEED_DEPTH,
 ];
 
-pub(crate) const SKINNING: Shader<'static> = Shader::compute(Source::Skinning.text(), "skin");
-pub(crate) const SKINNED_SHADOW: [Shader<'static>; 1] =
-    [Shader::vertex(Source::SkinnedShadow.text(), "depthVS")];
+pub(crate) const SKINNING: Shader<'static> =
+    Shader::compute("Skinning", Source::Skinning.text(), "skin");
+pub(crate) const SKINNED_SHADOW: [Shader<'static>; 1] = [Shader::vertex(
+    "SkinnedShadow",
+    Source::SkinnedShadow.text(),
+    "depthVS",
+)];
 
-pub(crate) const SHADOW_OPAQUE: [Shader<'static>; 1] =
-    [Shader::vertex(Source::ShadowDepth.text(), "depthVS")];
+pub(crate) const SHADOW_OPAQUE: [Shader<'static>; 1] = [Shader::vertex(
+    "ShadowDepth",
+    Source::ShadowDepth.text(),
+    "depthVS",
+)];
 pub(crate) const SHADOW_MASKED: [Shader<'static>; 2] = [
-    Shader::vertex(Source::ShadowDepth.text(), "maskVS"),
+    Shader::vertex("ShadowDepth", Source::ShadowDepth.text(), "maskVS"),
     Shader {
+        program: "ShadowDepth",
         source: Source::ShadowDepth.text(),
         entry: "maskPS",
         profile: "ps_6_0",

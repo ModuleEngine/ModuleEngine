@@ -1,3 +1,4 @@
+mod manifest;
 use crate::graph::{Pass, PassRole, StateResource};
 use crate::shader_library::{
     CULLED_VERTEX, CULLING, ENVIRONMENT_PREAMBLE, LIGHT_GRID, LIGHTING_PREAMBLE, RESIDENT_VERTEX,
@@ -5,6 +6,8 @@ use crate::shader_library::{
     surface_library,
 };
 use crate::{ShaderError, VulkanError};
+use manifest::{Catalog, Request};
+pub(crate) use manifest::{Shaders, sealed_root, validate_delivery};
 use sha2::{Digest, Sha256, digest::Output};
 use std::sync::Arc;
 use std::{
@@ -293,6 +296,9 @@ fn dxc_command(path: &Path) -> Result<Command, ShaderError> {
 /// so editing a nested include invalidates cached SPIR-V/pipelines without DXC
 /// work on every unchanged frame. Macro names have no complete dependency set.
 pub(crate) fn dependency_fingerprint_at(root: &Path, source: &str) -> Result<u64, ShaderError> {
+    if sealed_root(root) {
+        return Ok(0);
+    }
     Ok(short_fingerprint(&dependency_digest_at(root, source)?))
 }
 
@@ -499,7 +505,7 @@ pub fn compile_hlsl_at(
 }
 
 /// Compiles one uncached HLSL input into the supplied temporary SPIR-V file.
-/// The caller owns sealed lookup, validation and atomic cache publication.
+/// The caller owns validation and atomic cache publication.
 pub(crate) trait ShaderCompiler {
     fn compile_file(
         &self,
@@ -571,17 +577,12 @@ fn compile_cached_at(
     entry: &str,
     profile: &str,
 ) -> Result<ShaderArtifact, ShaderError> {
-    let key = shader_key(root, source, entry, profile)?;
-    let sealed = root.join(".spirv");
-    let sealed_file = sealed.join(format!("{key}.spv"));
-    if sealed.is_dir() {
-        let bytes = std::fs::read(&sealed_file).map_err(|source| ShaderError::SealedArtifact {
-            path: sealed_file.clone(),
-            source: Arc::new(source),
-        })?;
-        SPIRV_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
-        return artifact(bytes, "Precompiled Player SPIR-V".into());
+    if sealed_root(root) {
+        return Err(ShaderError::Manifest(
+            "source compilation is unavailable in Player".into(),
+        ));
     }
+    let key = shader_key(root, source, entry, profile)?;
     let cache = root.join(".work/shader-cache");
     std::fs::create_dir_all(&cache)
         .map_err(|e| ShaderError::io("Create shader cache", &cache, e))?;
@@ -653,7 +654,7 @@ pub(crate) fn shader_key(
 ) -> Result<ShaderKey, ShaderError> {
     let mut hash = Sha256::new();
     // Version the DXC SPIR-V target and options together with the key encoding.
-    // Sealed lookups must compute this identity without finding DXC.
+    // Only authoring and export compute this key. The Player reads the binding.
     hash.update(b"module-engine/vulkan/dxc-spirv-key/v1\0");
     hash.update(dependency_digest_at(root, source)?);
     hash_field(&mut hash, entry.as_bytes());
@@ -692,7 +693,10 @@ impl<'a> From<Shader<'a>> for ShaderInput<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum PassShader {
     Compatibility,
     Indexed,
@@ -713,6 +717,22 @@ impl PassShader {
         .flatten()
     }
 
+    pub(crate) fn entry_profile(self, pass: &Pass) -> (&str, &'static str) {
+        if self == Self::Vertex {
+            let shader = pass.vertex_shader();
+            (shader.entry, shader.profile)
+        } else {
+            (
+                &pass.manifest.entry,
+                if pass.manifest.stage == "compute" {
+                    "cs_6_0"
+                } else {
+                    "ps_6_0"
+                },
+            )
+        }
+    }
+
     pub(crate) fn input(self, pass: &Pass) -> ShaderInput<'_> {
         let source = match self {
             Self::Compatibility => compatibility_source(pass),
@@ -720,14 +740,11 @@ impl PassShader {
             Self::Culled => culled_fragment_source(pass).into(),
             Self::Vertex => return pass.vertex_shader().into(),
         };
+        let (entry, profile) = self.entry_profile(pass);
         ShaderInput {
             source,
-            entry: &pass.manifest.entry,
-            profile: if pass.manifest.stage == "compute" {
-                "cs_6_0"
-            } else {
-                "ps_6_0"
-            },
+            entry,
+            profile,
         }
     }
 
@@ -766,34 +783,42 @@ pub fn precompile_graph_at(
     destination: &Path,
 ) -> Result<usize, VulkanError> {
     let plan = crate::graph::build_plan_at(graph, sources, root)?;
+    let mut catalog = Catalog::for_export(destination)?;
     let mut jobs = BTreeMap::new();
-    visit_export_shaders(&plan, root, |input, validation| {
+    visit_export_shaders(&plan, root, |request, validation| {
+        let input = request.input();
+        let key = shader_key(root, &input.source, input.entry, input.profile)?;
         let shader = compile_hlsl_at(root, &input.source, input.entry, input.profile)?;
         validation.verify(&shader.words)?;
-        let key = shader_key(root, &input.source, input.entry, input.profile)?;
-        jobs.insert(key, shader.words);
+        if shader_key(root, &input.source, input.entry, input.profile)? != key {
+            return Err(ShaderError::DependenciesChanged);
+        }
+        let bytes = shader
+            .words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>();
+        catalog.bind(request, key.to_string(), &bytes)?;
+        jobs.insert(key, bytes);
         Ok(())
     })?;
 
     let output = destination.join(".spirv");
     std::fs::create_dir_all(&output)
         .map_err(|source| ShaderError::io("Create Player shader directory", &output, source))?;
-    for (key, words) in &jobs {
-        let bytes = words
-            .iter()
-            .flat_map(|w| w.to_le_bytes())
-            .collect::<Vec<_>>();
+    for (key, bytes) in &jobs {
         let path = output.join(format!("{key}.spv"));
         std::fs::write(&path, bytes)
             .map_err(|source| ShaderError::io("Write Player shader", &path, source))?;
     }
+    catalog.write(destination)?;
     Ok(jobs.len())
 }
 
 fn visit_export_shaders(
     plan: &crate::graph::Plan,
     root: &Path,
-    mut visit: impl FnMut(ShaderInput<'_>, ExportValidation<'_>) -> Result<(), ShaderError>,
+    mut visit: impl FnMut(Request<'_>, ExportValidation<'_>) -> Result<(), ShaderError>,
 ) -> Result<(), VulkanError> {
     let surface_plan = plan.with_surface_payload();
     let blend_plan = match surface_plan
@@ -818,7 +843,10 @@ fn visit_export_shaders(
         .filter(|pass| pass.transparency());
     let mut visit_pass = |pass: &Pass| {
         for variant in PassShader::export_variants(pass) {
-            visit(variant.input(pass), ExportValidation::Pass(variant, pass))?;
+            visit(
+                Request::Pass(variant, pass),
+                ExportValidation::Pass(variant, pass),
+            )?;
         }
         Ok::<_, ShaderError>(())
     };
@@ -848,7 +876,10 @@ fn visit_export_shaders(
         let sky =
             crate::graph::environment_sky_pass(root, "sky".into(), "color".into(), "depth".into())?;
         let variant = PassShader::Compatibility;
-        visit(variant.input(&sky), ExportValidation::Pass(variant, &sky))?;
+        visit(
+            Request::Pass(variant, &sky),
+            ExportValidation::Pass(variant, &sky),
+        )?;
     }
     if plan.passes.iter().any(Pass::resident_geometry) {
         for (shader, culled) in [(RESIDENT_VERTEX, false), (CULLED_VERTEX, true)] {
@@ -1470,7 +1501,7 @@ mod dependency_tests {
         }
     }
 
-    fn eol_fixture(label: &str) -> PathBuf {
+    pub(super) fn eol_fixture(label: &str) -> PathBuf {
         let parent = std::env::temp_dir().canonicalize().unwrap();
         let root = parent.join(format!(
             "module-hlsl-{label}-{}-{}",
@@ -1602,16 +1633,22 @@ mod dependency_tests {
 
         let sealed = root.join(".spirv");
         std::fs::create_dir(&sealed).unwrap();
-        assert!(matches!(compile(), Err(ShaderError::SealedArtifact { .. })));
+        assert!(matches!(compile(), Err(ShaderError::Manifest(_))));
         let name = format!("{key}.spv");
         std::fs::copy(
             root.join(".work/shader-cache").join(&name),
             sealed.join(name),
         )
         .unwrap();
-        let packaged = compile().unwrap();
-        assert_eq!(packaged.words, first.words);
-        assert_eq!(packaged.diagnostics, "Precompiled Player SPIR-V");
+        assert!(matches!(compile(), Err(ShaderError::Manifest(_))));
+        let mut catalog = Catalog::default();
+        let request = Request::Fixed(LIGHT_GRID);
+        let bytes = std::fs::read(sealed.join(format!("{key}.spv"))).unwrap();
+        catalog.bind(request, key.to_string(), &bytes).unwrap();
+        catalog.write(&root).unwrap();
+        let reader = Shaders::new(&root).unwrap();
+        assert_eq!(reader.fixed(LIGHT_GRID).unwrap().words, first.words);
+        assert!(reader.fixed(RESIDENT_VERTEX).is_err());
         assert_eq!(compiler.0.get(), 1);
         assert_eq!(root.canonicalize().unwrap(), root);
         std::fs::remove_dir_all(root).unwrap();
@@ -1640,26 +1677,46 @@ mod dependency_tests {
             .collect();
         std::fs::write(&artifact, &bytes).unwrap();
         let dxc_before = shader_performance().dxc_invocations;
-        for source in [
+        let shader = Shader {
+            program: "Test",
+            source: "",
+            entry: "main",
+            profile: "cs_6_0",
+        };
+        let mut catalog = Catalog::default();
+        catalog
+            .bind(Request::Fixed(shader), key.to_string(), &bytes)
+            .unwrap();
+        catalog.write(&package).unwrap();
+        let reader = Shaders::new(&package).unwrap();
+        for text in [
             &source,
             &source.replace('\n', "\r\n"),
             &source.replacen('\n', "\r\n", 1),
         ] {
-            let loaded = compile_hlsl_at(&package, source, "main", "cs_6_0").unwrap();
-            assert_eq!(loaded.words, compiled.words);
-            assert_eq!(loaded.diagnostics, "Precompiled Player SPIR-V");
+            assert_eq!(
+                shader_key(&compiler_root, text, "main", "cs_6_0").unwrap(),
+                key
+            );
+            assert!(compile_hlsl_at(&package, text, "main", "cs_6_0").is_err());
         }
-        let error = compile_hlsl_at(&package, &source.replace("1u +", "3u +"), "main", "cs_6_0")
-            .unwrap_err();
+        let loaded = reader.fixed(shader).unwrap();
+        assert_eq!(loaded.words, compiled.words);
+        assert_eq!(loaded.diagnostics, "Precompiled Player SPIR-V");
+        let mut damaged = bytes.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        std::fs::write(&artifact, damaged).unwrap();
         assert!(
-            error.to_string().contains("Precompiled Player shader")
-                && error.to_string().contains("re-export"),
-            "{error}"
+            reader
+                .fixed(shader)
+                .unwrap_err()
+                .to_string()
+                .contains("damaged")
         );
-        assert_eq!(std::fs::read(&artifact).unwrap(), bytes);
         std::fs::remove_file(&artifact).unwrap();
         assert!(
-            compile_hlsl_at(&package, &source, "main", "cs_6_0")
+            reader
+                .fixed(shader)
                 .unwrap_err()
                 .to_string()
                 .contains("re-export")

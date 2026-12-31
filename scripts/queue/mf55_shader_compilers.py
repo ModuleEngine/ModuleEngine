@@ -130,17 +130,18 @@ def package_hashes(root, pattern):
     return files
 
 
-def run_sealed(exe, package, evidence, scratch, env, *, legacy_rejection=False):
+def run_sealed(exe, package, evidence, scratch, env, *, expected_errors=()):
     evidence.mkdir()
     args = [exe, "--verify-package", package, evidence]
     print(json.dumps([str(arg) for arg in args]), flush=True)
     result = subprocess.run(args, cwd=scratch, env=env, capture_output=True, timeout=120, check=False)
     (evidence / "stdout.txt").write_bytes(result.stdout)
     (evidence / "stderr.txt").write_bytes(result.stderr)
-    if legacy_rejection:
-        require(result.returncode != 0 and b"Precompiled Player shader" in result.stderr and
-                b"v1-" in result.stderr and b"re-export" in result.stderr, result.stderr.decode(errors="replace"))
-        require(not (evidence / "player-frame.png").exists(), "A rejected package rendered a frame")
+    if expected_errors:
+        require(result.returncode != 0 and all(marker in result.stderr for marker in expected_errors),
+                result.stderr.decode(errors="replace"))
+        require(not any((evidence / name).exists() for name in ("player-frame.png", "player-verification.json")),
+                "A rejected package produced success evidence")
         return {"exit_code": result.returncode, "diagnostic": result.stderr.decode(errors="replace").strip()}
     require(result.returncode == 0, result.stderr.decode(errors="replace"))
     report = read(evidence / "player-verification.json")
@@ -163,9 +164,12 @@ def main():
     package, editor_sha256, dxc_files, unmodified_game_frame = seal_once(editor, player_a, head, out)
     current_pattern = r"\.spirv/v1-[0-9a-f]{64}\.spv"
     sealed_before = package_hashes(package, current_pattern)
-    for relative, contents in HEADERS.items():
-        require(relative in sealed_before and (package / relative).read_bytes() == contents,
-                f"Missing or changed transitive include: {relative}")
+    require("spirv.json" in sealed_before and not (HEADERS.keys() & sealed_before.keys())
+            and not any(path.lower().endswith((".hlsl", ".hlsli")) for path in sealed_before),
+            "Sealed Player must contain compiled bindings and no HLSL includes")
+    document = read(package / "project.json")
+    require(not document["shader_sources"] and not document["engine_profile"]["blueprint"]["shader_sources"],
+            "Authored shader text escaped to the sealed project")
     old = out / "legacy-package"
     shutil.copytree(old_data, old)
     old_pattern = r"\.spirv/[0-9a-f]{16}\.spv"
@@ -192,14 +196,41 @@ def main():
     require(cross_b["png_sha256"] != sha(unmodified_game_frame), "The authored include did not change the frame")
     legacy_control = run_sealed(old / "Player.exe", old, out / "legacy-control", scratch, env)
     require(legacy_control["png_sha256"] == LEGACY_FRAME, "Pre-v1 Player changed its accepted frame")
-    legacy_rejection = run_sealed(second_player, old, out / "legacy-v1-rejected", scratch, env, legacy_rejection=True)
+    # The intact archive predates both the current SDK and the shader catalog.
+    # It must fail at the SDK boundary, before the shader loader sees the package.
+    archived = read(old / "player.json")
+    descriptor = read(package / "player.json")
+    require(archived["sdk_data_api_fingerprint"] == "module-engine-data-api/v4" and
+            descriptor["sdk_data_api_fingerprint"] != archived["sdk_data_api_fingerprint"],
+            "The archived SDK control must differ from the current SDK")
+    legacy_rejection = run_sealed(
+        second_player, old, out / "legacy-v1-rejected", scratch, env,
+        expected_errors=(b"Player package SDK data/API fingerprint differs from this build",))
     require(package_hashes(old, old_pattern) == legacy_before, "Legacy package changed")
+
+    # Isolate catalog validation on the current SDK. All SPIR-V files remain in
+    # place and match the inventory, so neither a hash mismatch nor an old SDK
+    # can satisfy the required re-export diagnostic.
+    incomplete = out / "without-shader-catalog"
+    shutil.copytree(package, incomplete, ignore=shutil.ignore_patterns("spirv.json", "player.json"))
+    del descriptor["files"]["spirv.json"]
+    write(incomplete / "player.json", descriptor)
+    without_catalog = package_hashes(incomplete, current_pattern)
+    require({k: v for k, v in without_catalog.items() if k != "player.json"} ==
+            {k: v for k, v in sealed_before.items() if k not in {"player.json", "spirv.json"}},
+            "Missing-catalog control changed other package files")
+    catalog_rejection = run_sealed(
+        second_player, incomplete, out / "missing-catalog-rejected", scratch, env,
+        expected_errors=(b"spirv.json is missing from the Player inventory", b"re-export"))
+    require(package_hashes(incomplete, current_pattern) == without_catalog and
+            package_hashes(package, current_pattern) == sealed_before, "Catalog check changed a package")
     require(not unavailable_dxc.exists(), "The DXC denial path stopped being absent")
     write(out / "comparison.json", {
         "source_sha": head, "target": TARGET, "features": FEATURES, "dxc_files_for_export": dxc_files,
         "editor_a_sha256": editor_sha256, "tools": read(out / "toolchains.json"),
         "package_a": sealed_before, "legacy_package": legacy_before, "control_a": same_a, "cross_b": cross_b,
         "legacy_control": legacy_control, "legacy_rejection": legacy_rejection,
+        "without_catalog": without_catalog, "catalog_rejection": catalog_rejection,
         "consumer": {"path_supplied": False, "resource_override": False, "dxc_override": str(unavailable_dxc),
                      "dxc_exists": False, "fallback_cache_exists": False}, "passed": True,
     })

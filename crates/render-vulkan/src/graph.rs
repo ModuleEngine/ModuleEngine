@@ -93,7 +93,9 @@ impl PassRole {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq, Hash, PartialOrd, Ord,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LightingModel {
     #[default]
@@ -193,7 +195,7 @@ impl Pass {
     }
     pub fn vertex_shader(&self) -> Shader<'_> {
         match self.manifest.vertex_entry.as_deref() {
-            Some(entry) => Shader::vertex(&self.source, entry),
+            Some(entry) => Shader::vertex("Custom", &self.source, entry),
             None if self.geometry() => FORWARD_VERTEX,
             None => FULLSCREEN_VERTEX,
         }
@@ -1200,8 +1202,19 @@ fn build_plan_impl(
         for spec in &m.outputs {
             resources.insert((id.clone(), spec.name.clone()), spec.clone());
         }
+        let sealed = resource_root.is_some_and(crate::compiler::sealed_root);
         let source = if let Some(stock) = stock {
-            stock.source.into()
+            if sealed { "" } else { stock.source }.into()
+        } else if sealed {
+            if node
+                .params
+                .get("source_id")
+                .and_then(|v| v.as_str())
+                .is_none_or(str::is_empty)
+            {
+                return Err(VulkanError::Graph("Custom shader needs source_id".into()));
+            }
+            String::new()
         } else {
             let key = node
                 .params
