@@ -31,13 +31,11 @@ mod game_worker_verification;
 mod host;
 #[cfg(feature = "mf-hot-path-probe")]
 mod hot_path_bench;
-mod layout;
 mod material_asset_ui;
 mod material_preview;
+mod native_build;
 mod native_dialogs;
 mod player;
-#[cfg(feature = "verification")]
-mod player_settings_verification;
 #[cfg(feature = "verification")]
 mod post_effect_verification;
 mod project;
@@ -46,19 +44,14 @@ mod puzzle_verification;
 #[cfg(feature = "verification")]
 mod render_settings_verification;
 mod runtime_delivery;
-#[cfg(any(test, feature = "verification"))]
-mod scalar;
 #[cfg(feature = "verification")]
 mod scene_assets_verification;
 mod scene_tools;
 mod scene_view_ui;
 #[cfg(test)]
 mod schedule_replay;
-#[cfg(feature = "verification")]
-mod settings_verification;
 #[cfg(test)]
 mod source_modules;
-mod team_custom_consent;
 #[cfg(feature = "verification")]
 mod ui_capture;
 #[cfg(feature = "verification")]
@@ -66,16 +59,10 @@ mod verification;
 mod workspace_files;
 
 use module_engine_core::Frame;
-#[cfg(test)]
-use module_engine_core::ModuleRegistry;
-#[cfg(feature = "verification")]
-use module_engine_core::{ControlCommand, ScriptMode};
 #[cfg(any(test, feature = "verification"))]
-use module_engine_core::{GraphDocument, Runtime, ScriptContext, WorldKind, demo_document};
-#[cfg(feature = "verification")]
-use module_engine_script::{CompiledScript, ScriptCompiler, ScriptKind};
-#[cfg(feature = "verification")]
-use std::collections::{BTreeMap, BTreeSet};
+use module_engine_core::{GraphDocument, WorldKind, demo_document};
+#[cfg(test)]
+use module_engine_core::{ModuleRegistry, Runtime};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -129,7 +116,7 @@ pub(crate) use requires_editor_vulkan;
 fn main() {
     let result = run();
     // The native window is already closed. Finish detached Game owners here
-    // so their persistent Custom children are destroyed before process exit.
+    // so native producers finish before process exit.
     let cleanup = game_worker::finish_after_ui();
     // All producers are stopped before joining GUI-owned GPU retirements.
     let gpu_cleanup = module_engine_player::gpu_presentation::finish_gpu_retirements()
@@ -206,8 +193,6 @@ fn run() -> Result<(), String> {
                 | "--game-check"
                 | "--editor-ui-check"
                 | "--render-settings-check"
-                | "--new-settings-sample"
-                | "--settings-check"
                 | "--integration-check"
                 | "--self-check"
         )
@@ -234,7 +219,6 @@ fn run() -> Result<(), String> {
         if !matches!(
             command,
             "--integration-check"
-                | "--settings-check"
                 | "--game-check"
                 | "--editor-ui-check"
                 | "--scene-assets-check"
@@ -252,7 +236,7 @@ fn run() -> Result<(), String> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("ModuleEngine {}", env!("CARGO_PKG_VERSION"));
         println!(
-            "  module-engine-editor [project.json] [--profile full|team]\n  module-engine-editor --new <template> [project.json]\n  module-engine-editor --play game-project.json\n  module-engine-editor --export-game game-project.json folder\n  module-engine-editor --check project.json\n  module-engine-editor --render project.json output.png\n  module-engine-editor --allow-team-custom-rust project.json\n  module-engine-editor --export project.json folder\n  module-engine-editor --export-team project.json folder\n  module-engine-editor --migrate-copy source.json new-project.json <engine-profile>"
+            "  module-engine-editor [project.json] [--profile full|team]\n  module-engine-editor --new <template> [project.json]\n  module-engine-editor --play game-project.json\n  module-engine-editor --export-game game-project.json folder\n  module-engine-editor --check project.json\n  module-engine-editor --render project.json output.png\n  module-engine-editor --export project.json folder\n  module-engine-editor --export-team project.json folder\n  module-engine-editor --migrate-copy source.json new-project.json <engine-profile>"
         );
         println!("  module-engine-editor {}", component_inspector::USAGE);
         let templates = module_engine_editor_composition::authoring()
@@ -273,7 +257,7 @@ fn run() -> Result<(), String> {
         );
         #[cfg(feature = "verification")]
         println!(
-            "  module-engine-editor --self-check [output-folder]\n  module-engine-editor --integration-check [output-folder]\n  module-engine-editor --settings-check [output-folder]\n  module-engine-editor --editor-ui-check game-project.json output-folder\n  module-engine-editor --scene-assets-check game-project.json output-folder\n  module-engine-editor --game-worker-check game-project.json output-folder\n  module-engine-editor --game-check game-project.json [output-folder]\n  module-engine-editor --editor-benchmark game-project.json output-folder\n  module-engine-editor --player-benchmark game-project.json [output-folder]\n  module-engine-editor --render-settings-check output-folder\n  module-engine-editor --new-settings-sample output-folder\n  module-engine-editor --engine-profile-check project.json output-folder\n  module-engine-editor --g1-check crate-garden/project.json output-folder\n  module-engine-editor --puzzle-check puzzle-project.json output-folder"
+            "  module-engine-editor --self-check [output-folder]\n  module-engine-editor --integration-check [output-folder]\n  module-engine-editor --editor-ui-check game-project.json output-folder\n  module-engine-editor --scene-assets-check game-project.json output-folder\n  module-engine-editor --game-worker-check game-project.json output-folder\n  module-engine-editor --game-check game-project.json [output-folder]\n  module-engine-editor --editor-benchmark game-project.json output-folder\n  module-engine-editor --player-benchmark game-project.json [output-folder]\n  module-engine-editor --render-settings-check output-folder\n  module-engine-editor --engine-profile-check project.json output-folder\n  module-engine-editor --g1-check crate-garden/project.json output-folder\n  module-engine-editor --puzzle-check puzzle-project.json output-folder"
         );
         println!(
             "\nMouse: drag nodes; output pin -> compatible input pin; double click compound.\n3D: drag to orbit; wheel to zoom. See README.md and README.ru.md for documentation.\nScene: hold RMB + WASD to fly, Q/E down/up, mouse to look, RMB+wheel speed, G/R/S tools, MMB orbit, Shift+MMB pan, wheel zoom, F frame, Escape cancel."
@@ -283,10 +267,12 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "verification")]
     if matches!(
         args.first().map(String::as_str),
-        Some("--self-check" | "--integration-check" | "--settings-check")
-    ) && project::source_root().ends_with(".sdk")
+        Some("--self-check" | "--integration-check")
+    ) && (requested_profile == Some(distribution::DistributionProfile::Team)
+        || distribution::read_manifest(&project::source_root())
+            .is_ok_and(|manifest| manifest.profile == distribution::DistributionProfile::Team))
     {
-        return Err("Built-in source fixtures require a Full source checkout. Use --check <project.json> to verify a Team project with its saved Custom Rust permission.".into());
+        return Err("Built-in source fixtures require a Full source checkout. Use --check <project.json> to verify a Team project.".into());
     }
     use module_engine_editor_composition::ProjectTemplate;
     let command = args.first().map(String::as_str);
@@ -312,17 +298,6 @@ fn run() -> Result<(), String> {
                 return Err(component_inspector::USAGE.into());
             }
             return component_inspector::run(&args[1..]);
-        }
-        Some("--allow-team-custom-rust") => {
-            let [_, path] = args.as_slice() else {
-                return Err("Usage: --allow-team-custom-rust <project.json>".into());
-            };
-            let path = Path::new(path);
-            let document = project::open(path)?;
-            let mut distribution = distribution::detect(path, &document, requested_profile)?;
-            distribution.record_custom_consent(team_custom_consent::Choice::Allow)?;
-            println!("Custom Rust compilation allowed for {}", path.display());
-            return Ok(());
         }
         #[cfg(feature = "bench")]
         Some("--bench-scene") => {
@@ -621,16 +596,16 @@ fn run() -> Result<(), String> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let (document, compile) = if root.join("player.json").is_file() {
+            let (document, native_root) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
                 let document = project::open(&path)?;
                 let package = distribution::detect(&path, &document, requested_profile)?;
                 package.validate_document(&document)?;
-                (document, Some(package.compile_root()?))
+                (document, Some(package.native_root()?))
             };
             let kind = game_host::world_kind(&document)?;
-            return player::run_benchmark(document, root, compile.as_deref(), kind, &folder);
+            return player::run_benchmark(document, root, native_root.as_deref(), kind, &folder);
         }
         #[cfg(all(feature = "verification", feature = "arpg"))]
         Some("--game-check") => {
@@ -643,15 +618,15 @@ fn run() -> Result<(), String> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let (document, compile) = if root.join("player.json").is_file() {
+            let (document, native_root) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
                 let document = project::open(&path)?;
                 let package = distribution::detect(&path, &document, requested_profile)?;
                 package.validate_document(&document)?;
-                (document, Some(package.compile_root()?))
+                (document, Some(package.native_root()?))
             };
-            let report = game_verification::run(&document, root, compile.as_deref(), &folder)?;
+            let report = game_verification::run(&document, root, native_root.as_deref(), &folder)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
@@ -689,16 +664,16 @@ fn run() -> Result<(), String> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let (document, compile) = if root.join("player.json").is_file() {
+            let (document, native_root) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
                 let document = project::open(&path)?;
                 let package = distribution::detect(&path, &document, requested_profile)?;
                 package.validate_document(&document)?;
-                (document, Some(package.compile_root()?))
+                (document, Some(package.native_root()?))
             };
             let kind = game_host::world_kind(&document)?;
-            return player::run(document, root, compile.as_deref(), kind);
+            return player::run(document, root, native_root.as_deref(), kind);
         }
         Some("--export-game") => {
             let path = PathBuf::from(args.get(1).ok_or("Provide a game project JSON")?);
@@ -712,8 +687,7 @@ fn run() -> Result<(), String> {
                 path.parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new(".")),
-                &package.package_root,
-                &package.compile_root()?,
+                &package.native_root()?,
                 &destination,
             )?;
             println!(
@@ -754,7 +728,7 @@ fn run() -> Result<(), String> {
             let document = project::open(Path::new(path))?;
             let package = distribution::detect(Path::new(path), &document, requested_profile)?;
             let root = package
-                .compile_root()
+                .native_root()
                 .map(|p| p.to_string_lossy().into_owned());
             println!(
                 "{}",
@@ -764,7 +738,7 @@ fn run() -> Result<(), String> {
                     "package_root":package.package_root,"source_root":package.source_status.root,
                     "modified_sources":package.source_status.modified,
                     "source_diagnostics":package.source_status.diagnostics,
-                    "diagnostics":package.diagnostics,"custom_compile_root":root,
+                    "diagnostics":package.diagnostics,"native_sdk_root":root,
                 }))
                 .map_err(|e| e.to_string())?
             );
@@ -780,29 +754,6 @@ fn run() -> Result<(), String> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
-            );
-            return Ok(());
-        }
-        #[cfg(feature = "verification")]
-        Some("--new-settings-sample") => {
-            let folder = Path::new(args.get(1).ok_or("Provide a new settings sample folder")?);
-            let report = player_settings_verification::create(folder)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            );
-            return Ok(());
-        }
-        #[cfg(feature = "verification")]
-        Some("--settings-check") => {
-            let folder = args
-                .get(1)
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("outputs/settings-verification"));
-            let report = settings_verification::run(&folder)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
             );
             return Ok(());
         }
@@ -840,7 +791,7 @@ fn run() -> Result<(), String> {
             crate::game_host::new(
                 document,
                 asset_root,
-                Some(&distribution.compile_root()?),
+                Some(&distribution.native_root()?),
                 kind,
             )?;
             println!("Valid authored game and executable module graph");
@@ -860,7 +811,7 @@ fn run() -> Result<(), String> {
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new(".")),
-                Some(&distribution.compile_root()?),
+                Some(&distribution.native_root()?),
                 kind,
             )?;
             host.set_services_enabled(false);
@@ -973,7 +924,6 @@ fn run() -> Result<(), String> {
     } else {
         viewport
     };
-    let open_custom = std::env::var_os("MODULE_ENGINE_SHOW_CUSTOM").is_some();
     module_engine_native_ui::run(
         distribution.package_root.clone(),
         viewport,
@@ -987,7 +937,7 @@ fn run() -> Result<(), String> {
                     d.insert_temp(eframe::egui::Id::new("diagnostic-geometry"), geometry)
                 });
             }
-            let mut editor = app::Editor::new_native_with_diagnostic_personal_root(
+            let editor = app::Editor::new_native_with_diagnostic_personal_root(
                 document,
                 path,
                 distribution,
@@ -996,9 +946,8 @@ fn run() -> Result<(), String> {
                     module_engine_player::gpu_presentation::GpuPresentationBridge::window(bridge),
                 )),
             );
-            if open_custom {
-                editor.show_custom();
-            }
+            #[cfg(feature = "verification")]
+            let mut editor = editor;
             #[cfg(feature = "verification")]
             if let Ok(view) = std::env::var("MODULE_ENGINE_CAPTURE_VIEW") {
                 editor.show_verification_view(&view)?;
@@ -1064,175 +1013,6 @@ fn default_project_path() -> PathBuf {
         };
     }
     current
-}
-
-#[cfg(feature = "verification")]
-fn advance(document: &GraphDocument, runtime: &mut Runtime, frames: usize) -> Result<(), String> {
-    advance_at(
-        document,
-        runtime,
-        frames,
-        &project::source_root(),
-        &project::source_root(),
-    )
-}
-
-#[cfg(feature = "verification")]
-fn advance_at(
-    document: &GraphDocument,
-    runtime: &mut Runtime,
-    frames: usize,
-    compile_root: &Path,
-    asset_root: &Path,
-) -> Result<(), String> {
-    let source = runtime.world_speed_source();
-    let scripts = prepare_scripts_at(document, runtime, compile_root, asset_root)?;
-    for frame in 0..frames {
-        let time = frame as f64 / 60.0;
-        runtime.begin_frame();
-        runtime.apply_project_settings(time)?;
-        let speed = scalar::world_speed_compiled(
-            document,
-            runtime.module_registry(),
-            source.as_deref(),
-            time,
-            &|id, time, base| compiled_speed(&scripts, id, time, base, document),
-        )?;
-        let mut commands = vec![];
-        let mut pending_ticks = vec![];
-        for source in runtime.command_sources() {
-            let script = scripts
-                .get(&source.source_id)
-                .ok_or("Missing compiled update")?;
-            let mut context = script_context(runtime, time, 1.0 / 60.0, source.world)?;
-            context.asset_paths =
-                module_engine_project::AssetManifest::from_value(&document.asset_manifest)?
-                    .asset_paths();
-            let tick = script
-                .tick(&context, std::time::Duration::from_millis(150))
-                .map_err(|e| e.to_string())?;
-            commands.extend(
-                tick.commands
-                    .iter()
-                    .filter(|c| match c {
-                        ControlCommand::World(_) => source.world,
-                        ControlCommand::Render(_) => source.render,
-                    })
-                    .cloned(),
-            );
-            pending_ticks.push((script, tick));
-        }
-        if let Err(error) = runtime.apply_project_controls(&commands) {
-            for (script, tick) in pending_ticks {
-                let _ = script.reject_tick(&tick);
-            }
-            return Err(error.into());
-        }
-        for (script, tick) in &pending_ticks {
-            script.validate_tick(tick).map_err(|e| e.to_string())?;
-        }
-        for (script, tick) in pending_ticks {
-            script.commit_tick(&tick).map_err(|e| e.to_string())?;
-        }
-        runtime.step(1.0 / 60.0, speed);
-    }
-    Ok(())
-}
-
-#[cfg(any(test, feature = "verification"))]
-fn script_context(
-    runtime: &Runtime,
-    time: f64,
-    dt: f64,
-    world_connected: bool,
-) -> Result<ScriptContext, String> {
-    let mut context = match runtime.objects() {
-        Ok(objects) => ScriptContext::new(time, dt, objects),
-        Err(_) if !world_connected => ScriptContext::without_world_queries(time, dt),
-        Err(error) => return Err(format!("Custom world query failed: {error}")),
-    };
-    runtime.fill_script_context(&mut context);
-    Ok(context)
-}
-
-#[cfg(feature = "verification")]
-fn compiled_speed(
-    scripts: &BTreeMap<String, CompiledScript>,
-    id: &str,
-    time: f64,
-    base: f64,
-    document: &GraphDocument,
-) -> Option<Result<f64, String>> {
-    scripts.get(id).map(|script| {
-        let mut context = ScriptContext::new(time, 0., vec![]);
-        context.base = base;
-        context.asset_paths =
-            module_engine_project::AssetManifest::from_value(&document.asset_manifest)?
-                .asset_paths();
-        script
-            .tick(&context, std::time::Duration::from_millis(150))
-            .map_err(|e| e.to_string())?
-            .speed
-            .ok_or_else(|| "Compiled scalar returned no value".into())
-    })
-}
-
-#[cfg(feature = "verification")]
-fn prepare_scripts_at(
-    document: &GraphDocument,
-    runtime: &Runtime,
-    compile_root: &Path,
-    asset_root: &Path,
-) -> Result<BTreeMap<String, CompiledScript>, String> {
-    let compiler = ScriptCompiler::new(
-        compile_root.to_path_buf(),
-        compile_root.join(".work/scripts"),
-    );
-    let mut requested = BTreeMap::new();
-    for source in runtime.command_sources() {
-        requested.insert(source.source_id, ScriptKind::Update);
-    }
-    let mut seen = BTreeSet::new();
-    let mut pending = runtime.world_speed_source().into_iter().collect::<Vec<_>>();
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        if let Some(node) = document.root.nodes.iter().find(|n| n.id == id) {
-            if runtime.module_registry().script_mode(&node.module) == Some(ScriptMode::Scalar)
-                && let Some(key) = node
-                    .params
-                    .get("source_id")
-                    .and_then(serde_json::Value::as_str)
-            {
-                requested.insert(key.into(), ScriptKind::Speed);
-            }
-            pending.extend(
-                document
-                    .root
-                    .edges
-                    .iter()
-                    .filter(|e| e.to_node == id)
-                    .map(|e| e.from_node.clone()),
-            );
-        }
-    }
-    requested
-        .into_iter()
-        .map(|(id, kind)| {
-            let source = document
-                .custom_sources
-                .get(&id)
-                .ok_or_else(|| format!("Missing Rust source '{id}'"))?;
-            Ok((
-                id,
-                compiler
-                    .compile_kind(source, kind)
-                    .and_then(|script| script.with_asset_root(asset_root))
-                    .map_err(|e| e.to_string())?,
-            ))
-        })
-        .collect()
 }
 
 fn write_png(path: &Path, frame: &Frame) -> Result<(), String> {
@@ -1347,7 +1127,6 @@ fn self_check_document(kind: WorldKind) -> Result<GraphDocument, String> {
         .root
         .edges
         .retain(|e| e.from_node != "speed" && e.to_node != "speed");
-    document.custom_sources.clear();
     let mut game = GameProject::empty();
     game.scenes
         .get_mut(&game.entry_scene)
@@ -1385,22 +1164,13 @@ mod tests {
     #[test]
     fn self_check_constructor_publishes_neutral_profile_before_public_persistence() {
         let backend = module_engine_vulkan::resource_root();
-        // These canonical locks were captured with the legacy role selection.
-        for (kind, lock_fingerprint) in [
-            (
-                WorldKind::Objects,
-                "f2886704dd09f1ec13a298db4a71e4622106ef859c3f0f241b79082375f87f46",
-            ),
-            (
-                WorldKind::Ecs,
-                "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
-            ),
-        ] {
+        // Track both exact neutral compositions independently of the scene.
+        let mut locks = Vec::new();
+        for kind in [WorldKind::Objects, WorldKind::Ecs] {
             let authored = self_check_document(kind).unwrap();
             engine_profiles::validate(&authored, &backend).unwrap();
             project::require_game(&authored).unwrap();
             assert_eq!(game_host::world_kind(&authored).unwrap(), kind);
-            // Keep the historical pin regression check independent of the new scene.
             let mut document = demo_document(kind);
             engine_profiles::finish_template(
                 &mut document,
@@ -1414,10 +1184,14 @@ mod tests {
                 "module-engine.neutral"
             );
             assert!(document.engine_profile.is_some());
+            let lock = document.engine_lock.as_ref().unwrap();
             assert_eq!(
-                document.engine_lock.as_ref().unwrap().lock_fingerprint,
-                lock_fingerprint
+                lock.sdk.as_ref(),
+                Some(&module_engine_core::SdkIdentity::current())
             );
+            lock.validate_integrity(&document.module_versions).unwrap();
+            module_engine_core::validate_native_only_document(&document).unwrap();
+            locks.push(lock.lock_fingerprint.clone());
             assert_eq!(
                 Runtime::from_document(&document, &ModuleRegistry::builtin())
                     .unwrap()
@@ -1425,40 +1199,12 @@ mod tests {
                 kind
             );
         }
-    }
-    #[test]
-    fn render_only_scripts_do_not_require_optional_world_queries() {
-        struct OldProvider;
-        impl module_engine_core::WorldProvider for OldProvider {
-            fn step(&mut self, _: f32, _: f32) {}
-            fn snapshot(&self) -> module_engine_core::SceneSnapshot {
-                module_engine_core::SceneSnapshot {
-                    environment: None,
-                    lights: Vec::new(),
-                    items: vec![],
-                    time: 0.,
-                }
-            }
-        }
-        let mut registry = ModuleRegistry::builtin();
-        registry
-            .register_world(
-                module_engine_core::world_descriptor("test.old", "Old", "Render-only provider"),
-                |_| Ok(Box::new(OldProvider)),
-            )
-            .unwrap();
-        let mut document = demo_document(WorldKind::Objects);
-        document
-            .root
-            .nodes
-            .iter_mut()
-            .find(|n| n.id == "world")
-            .unwrap()
-            .module = "test.old".into();
-        crate::project::stamp_module_versions(&mut document, &registry);
-        let runtime = Runtime::from_document(&document, &registry).unwrap();
-        let context = script_context(&runtime, 1., 0.1, false).unwrap();
-        assert!(!context.world_queries_available && context.objects.is_empty());
-        assert!(script_context(&runtime, 1., 0.1, true).is_err());
+        assert_eq!(
+            locks,
+            [
+                "5736ca3c88ad1d6ea194997a63b22de0c7d34b9eee2dd85ec9a972d57f28c9a4",
+                "942f67398276d5c1e60a4f92b654418e1d3a38fbbbbc90cad0f560a4bf59543d",
+            ]
+        );
     }
 }

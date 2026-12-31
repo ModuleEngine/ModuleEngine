@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 pub const ENGINE_LOCK_DOCUMENT_VERSION: u32 = 4;
 /// Shared data/API identity, not a Rust memory ABI or compiler compatibility claim.
-pub const SDK_DATA_API_FINGERPRINT: &str = "module-engine-data-api/v4";
+pub const SDK_DATA_API_FINGERPRINT: &str = "module-engine-data-api/v5";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -166,6 +166,28 @@ impl EngineLock {
         Ok(())
     }
 
+    /// Derive the runtime lock from a validated profile whose shader text was
+    /// removed. No installed modules, SDK or schema data are looked up here.
+    pub fn for_player_profile(
+        &self,
+        authored: &ProfileIdentity,
+        runtime: ProfileIdentity,
+        versions: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        self.validate_profile(authored)?;
+        self.validate_integrity(versions)?;
+        runtime.validate()?;
+        if (authored.id.as_str(), authored.version.as_str())
+            != (runtime.id.as_str(), runtime.version.as_str())
+        {
+            return Err("A Player projection cannot select a different Engine profile".into());
+        }
+        let mut result = self.clone();
+        result.profile = runtime;
+        result.lock_fingerprint = result.fingerprint(versions)?;
+        Ok(result)
+    }
+
     /// Seal an explicit provider choice without updating unrelated or conflicting pins.
     pub fn bind_provider(
         &self,
@@ -205,7 +227,6 @@ pub struct RequiredContracts {
     pub module_versions: BTreeMap<String, String>,
     pub component_schemas: BTreeMap<String, SchemaPin>,
     pub system_state_schemas: BTreeMap<String, String>,
-    pub requires_sdk: bool,
 }
 
 /// Publish these two records together only during New, explicit profile updates
@@ -230,6 +251,7 @@ impl CompositionContext {
         &self,
         document: &GraphDocument,
     ) -> Result<RequiredContracts, String> {
+        crate::validate_native_only_document(document)?;
         let activity = self.activity(document)?;
         let module_versions = activity
             .modules
@@ -261,15 +283,10 @@ impl CompositionContext {
                 system_state_schemas.insert(node.module.clone(), descriptor.state_schema.clone());
             }
         }
-        let requires_sdk = activity
-            .modules
-            .iter()
-            .any(|id| self.modules.script_mode(id).is_some());
         Ok(RequiredContracts {
             module_versions,
             component_schemas,
             system_state_schemas,
-            requires_sdk,
         })
     }
 
@@ -280,12 +297,10 @@ impl CompositionContext {
         sdk: Option<SdkIdentity>,
     ) -> Result<ContractLockSnapshot, String> {
         profile.validate()?;
-        let required = self.required_contracts(document)?;
-        if required.requires_sdk {
-            sdk.as_ref()
-                .ok_or("Active Custom requires an explicit SDK identity")?
-                .validate()?;
+        if let Some(sdk) = &sdk {
+            sdk.validate()?;
         }
+        let required = self.required_contracts(document)?;
         let mut module_versions = document.module_versions.clone();
         module_versions.extend(required.module_versions);
         let archive = document.engine_lock.as_ref();
@@ -384,17 +399,11 @@ impl CompositionContext {
                 _ => {}
             }
         }
-        if required.requires_sdk {
-            let pinned = lock
-                .sdk
-                .as_ref()
-                .ok_or("Active Custom requires an exact SDK identity pin")?;
+        if let (Some(pinned), Some(installed)) = (&lock.sdk, installed_sdk) {
             pinned.validate()?;
-            let installed =
-                installed_sdk.ok_or("Active Custom requires a checked installed SDK identity")?;
             installed.validate()?;
             if pinned != installed {
-                return Err("Active Custom SDK version/data API differs from its exact pin".into());
+                return Err("SDK version/data API differs from its exact pin".into());
             }
         }
         lock.validate_integrity(&document.module_versions)
@@ -665,7 +674,6 @@ mod tests {
         assert_eq!(required.module_versions["fixture.consumer"], "4.2");
         assert_eq!(required.component_schemas["fixture.flag"].version, "data/3");
         assert_eq!(required.system_state_schemas["fixture.consumer"], "state/1");
-        assert!(!required.requires_sdk);
         catalog.validate_lock(&document, None).unwrap();
         assert!(
             composition(true, "state/1", "1")
@@ -903,39 +911,22 @@ mod tests {
     }
 
     #[test]
-    fn exact_v4_and_required_sdk_identity_are_enforced_before_execution() {
+    fn exact_v4_and_explicit_native_sdk_identity_are_enforced_before_execution() {
         let composition =
             CompositionContext::new(ModuleRegistry::builtin(), SystemRegistry::builtin()).unwrap();
         let mut document = demo_document(WorldKind::Ecs);
         document.schema_version = ENGINE_LOCK_DOCUMENT_VERSION;
-        assert!(
-            composition
-                .required_contracts(&document)
-                .unwrap()
-                .requires_sdk
-        );
         let sdk = SdkIdentity::current();
         composition
             .capture_lock(&document, profile(), Some(sdk.clone()))
             .unwrap()
             .apply_to(&mut document);
         composition.validate_lock(&document, Some(&sdk)).unwrap();
-        assert!(
-            composition
-                .validate_lock(&document, None)
-                .unwrap_err()
-                .contains("installed SDK")
-        );
+        composition.validate_lock(&document, None).unwrap();
         let mut wrong = sdk.clone();
-        wrong.data_api_fingerprint = "module-engine-data-api/v1".into();
+        wrong.data_api_fingerprint = "module-engine-data-api/v4".into();
+        assert!(wrong.validate().is_err());
         assert!(composition.validate_lock(&document, Some(&wrong)).is_err());
-        document.engine_lock.as_mut().unwrap().sdk = None;
-        assert!(
-            composition
-                .validate_lock(&document, Some(&sdk))
-                .unwrap_err()
-                .contains("SDK identity pin")
-        );
         document.schema_version = 3;
         assert!(
             composition

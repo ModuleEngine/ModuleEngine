@@ -67,8 +67,7 @@ cannot be retried this way. Check the slot and submit current data again
 when safe. A background owner keeps its own bounded retry snapshot.
 
 The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
-path and still requires a marked, isolated test profile. It refuses Custom
-sources. To advance after a win, send `g1.next` as the only action in the request.
+path and still requires a marked, isolated test profile. It accepts only the native G1 game. To advance after a win, send `g1.next` as the only action in the request.
 `--headless-check` remains a separate verification command with no
 gameplay saves. Neither command establishes window behavior or display timing.
 
@@ -222,7 +221,7 @@ own protocol and verdict.
 
 ## Launch
 
-Game execution runs in a [persistent background GameWorker](game-worker.md). The window displays completed snapshots, processes input, and does not wait for slow Rust Custom. Under overload, tick cost and simulation lag are shown separately; the speed of the game itself depends on its code.
+Game execution runs in a [persistent background GameWorker](game-worker.md). The window displays completed snapshots, processes input, and does not wait for slow native systems. Under overload, tick cost and simulation lag are shown separately; the speed of the game itself depends on its code.
 
 ```powershell
 .\outputs\ModuleEngine.exe game-project-v4.json
@@ -231,7 +230,7 @@ Game execution runs in a [persistent background GameWorker](game-worker.md). The
 # Game window without editor panels.
 ```
 
-In the Two Arenas example, WASD moves the player. Left mouse button attacks toward the point under the cursor on the horizontal plane. R restarts the game; Esc closes Player. E demonstrates a Rust Custom action: changing the player color and sending an audio event. Dodging uses movement; there is no separate dash yet.
+In the Two Arenas example, WASD moves the player. Left mouse button attacks toward the point under the cursor on the horizontal plane. R restarts the game; Esc closes Player. E invokes the native interaction-feedback system: changing the player color and sending an audio event. Dodging uses movement; there is no separate dash yet.
 
 The first scene contains twenty monsters. Defeat them and enter the green passage at the far side of the arena. The second scene contains the boss; the red area shows attack preparation. Scene objects, components, and behavior parameters are edited as ordinary data.
 
@@ -267,19 +266,28 @@ debug metadata from other tools still need their own release review.
 .\outputs\my-game\Player.exe
 ```
 
-Player builds as a separate package with selected native features; the editor exe is not copied into it. `player.json` v2 pins the exact feature set and SDK API. See [profiles and compatibility](engine-profiles.md). With Custom, prebuilt workers also pin their transport protocol in `script.json`. To replace an older worker protocol, re-export the entire game from a source project that opens with the current SDK. [Worker protocol and SDK](custom-rust.md#worker-protocol).
+Player builds as a separate package with explicitly selected native features;
+the editor executable is not copied into it. `player.json` v2 pins the exact
+feature set and SDK API `module-engine-data-api/v5`. Native systems are linked
+into the selected application. No script manifest, transport protocol, source
+compiler or per-call Rust worker participates in launch. See
+[profiles](engine-profiles.md) and [native games](native-game.md).
 
-The packaged Rust provider accepts only `ScriptInput::Packaged`. It rejects
-authored source and export requests before opening an SDK. Editor Play and
-export use the compiler-capable registry. This separates the launch path from
-code generation. It preserves the worker protocol and the contents of existing
-Custom manifests, including any source text they contain.
+Package loading refuses retired executable IDs and nonempty legacy Rust
+source maps without rewriting the document. It also refuses the former reserved
+`scripts` worker directory. An old Custom package must be converted explicitly
+to a native Cargo game and rebuilt; loading is not a migration or hot-compilation
+operation. Player never borrows a compiler or SDK from an author checkout.
 
-Player and Team share working-graph preparation. Before selecting native features and dependencies, export validates the authored profile and pins, then retains nodes leading to outputs, recursively processes nested graphs, and retains used Rust/HLSL sources. Scheduled game systems are retained regardless of graphical output. A connected but disabled pass is also retained: the game may enable it through a permitted setting. Unused archived HLSL does not force the distribution to look for its include files.
+Team and Player share preparation of the working graph. Export validates the authored profile and pins, follows nested graphs to outputs and keeps scheduled game systems and connected passes, including disabled passes that settings can enable. Only active source dependencies are resolved. An explicitly enabled Vulkan capability can coexist with an active software renderer without triggering shader compilation for that renderer.
 
-The Engine profile, exact locks, and explicitly selected enabled modules are not rewritten. Explicitly enabled Vulkan may therefore remain a native capability with an active software renderer; that capability alone does not trigger Vulkan compilation of the software-renderer graph. The package is checked with the actual selected native feature set before building; runtime does not repair an incomplete distribution during loading.
+Team retains authoring inputs. Player export first compiles the selected shaders. Its runtime copy carries empty `shader_sources` maps in both the graph document and the Engine blueprint. If the blueprint held source text, export derives fingerprints for the stripped blueprint and its lock after checking the original pair. The profile ID, version, bindings, module and schema pins, SDK identity and authored files stay intact. Hidden source maps are rejected. Runtime never repairs a broken lock.
 
-The destination directory must be new or empty. Export creates Player.exe, project.json, player.json with checksums, model/material/audio dependencies, and `.spirv` for the selected graphs. The installed renderer declares the sealed shader cache and texture baking it needs. Vulkan provides SPIR-V and the material mip chains stored under `.textures`. Rust workers are in scripts/<source-id>. The copied package launches from its own files on another Windows machine. [Material export](content.md#surface-materials).
+Choose a new or empty directory. Export writes the native executable, `project.json`, the `player.json` inventory and the required game resources. Vulkan adds `.textures/` for material mip chains, `spirv.json` and the compiled programs in `.spirv/`. The packaged game resolves [variant IDs](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши) without shader sources, include files or a compiler. See [material export](content.md#surface-materials).
+
+The Editor package check and Native Garden's `--check-content` inspect the declared viewport before starting any services. A Vulkan game fails this check even if both shader locations and their inventory entries were removed. Re-export the game to restore them. Software rendering needs no game shader catalog. An explicit `--headless-check` can run a simulation with no shader delivery at all, but still checks any supplied shader files.
+
+The game sees the validated document and its file inventory before a graphical launch requires a viewport. This lets the game reject a world-only package with its own explanation. If it accepts the package, a graphical launch still stops before services start when the viewport is missing. An invalid delivery for a declared viewport fails validation before game policy runs.
 
 The exported README describes launch requirements and directs players to the
 selected game's on-screen controls. Escape and restart actions belong to that
@@ -290,7 +298,12 @@ Close button exits either game.
 
 The build is prepared in its own temporary directory beside the destination. Copying, Rust/HLSL compilation, package verification, and a trial render must finish before publication. On error, the temporary directory is removed, and the selected empty directory remains usable for another attempt. Publication on Windows does not replace a file or nonempty directory that appeared at the destination during the build. If temporary-directory cleanup also fails, the error reports its path; export does not attempt to delete other content at the destination.
 
-Game resources are resolved relative to the selected JSON project; GPU sources and HLSL include roots come from the selected backend package, and the Rust/Core SDK from its compile root. A project with its own models in another directory therefore does not borrow same-named resources from the engine directory. Before copying package files, normalized paths, Windows case conflicts, and matching bytes for an asset and GPU file sharing a path are checked. The exporter rejects assets declared at the reserved paths `Player.exe`, `project.json`, `player.json`, `README.txt`, `.spirv`, `.textures` or in a selected Rust worker directory.
+Game assets resolve relative to the selected project JSON. GPU sources and
+HLSL include roots come from the selected backend. A native game build uses its
+explicit source/SDK pins; ordinary play has no compile root. Normalized paths,
+Windows case aliases and collisions between game assets and backend files are
+checked before copying. `Player.exe`, `project.json`, `player.json`, `README.txt`,
+`spirv.json`, `.spirv`, `.textures` and retired worker paths are reserved package locations.
 
 ### How Player checks a package
 
@@ -326,11 +339,17 @@ python scripts/check_game_delivery.py native-garden NativeGarden.zip
 python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
 ```
 
-Each profile describes a specific fixture. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources and empty Rust and shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
+Each profile describes a specific fixture. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources, no retired Rust sources and empty shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
 
-The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
+The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. The checker rejects a stock Forward shader signature in the executable. It verifies typed shader IDs, variant uniqueness and SPIR-V hashes. Both export and load reject non-empty shader maps and recognizable HLSL entry points in decoded project string values. These checks cannot rule out arbitrary or encoded source text. This check complements the package loader and execution tests.
 
-A legacy Custom export can retain the same Rust text in `project.json` and `scripts/<id>/script.json`. Two Arenas is an example. Shipping a prebuilt worker removes the need for a compiler on the target. Check what the files contain before sharing such a package. All three reference profiles reject it.
+The check treats a decoded string as shader code if it contains all four characters `{`, `}`, `(`, `)` and either `:` followed by `SV_` or `[` followed by `numthreads`. The marker ignores ASCII case and allows whitespace after the delimiter. A plain mention of `SV_Target` passes. An example program in a help string can also trigger rejection. Keep such examples in authoring documentation.
+
+Native reference deliveries contain no author-written Rust source or script
+worker metadata. The checker rejects those retired package forms; a historical
+Custom delivery is not a native acceptance baseline. Static native application
+code, authored shader ownership and arbitrary embedded strings still require
+inspection against the exact delivery inventory.
 
 <a id="minimal-audio-package"></a>
 
@@ -345,39 +364,21 @@ exact contract archive remain available in Full; export changes only its runtime
 projection. ARPG has no separate stock volume controls to leave operative. Game
 code owns its own UI; the exporter does not rewrite arbitrary controls.
 
-The package keeps actual component/service asset references and their declared
-transitive dependencies. By default, executable Custom Rust retains the complete
-asset manifest because it can read project files or construct asset IDs at runtime.
-A source-installed authoring owner may prove that a particular exact source does
-not read files, including through the SDK calls it uses. For a game with scheduled Custom Rust, pruning requires a unique
-owner proof for **every** retained Rust source, including root sources. The project cannot grant itself this proof. There is no Rust parser,
-source-name heuristic or file-extension rule that makes a WAV dispensable.
+The package retains active component/service asset references and their declared
+transitive dependencies. Native game code must declare dynamically required
+resources in its package; the exporter does not parse Rust, infer references
+from source names or accept the retired Custom source-owner proof.
 
-Two Arenas registers such a proof for the unchanged controller generated for the
-same actual player-role data. Its JSON state/event/input operations and SDK
-SetColor/Sound commands do not read files. Sound events alone do not request a
-playback service; requested services keep their declared assets. Consequently,
-removing only the stock audio node can omit its four unused WAVs while preserving
-the unchanged game controller. Full and Team Player exports use the same rule;
-Team's editing permissions and complete authoring asset library remain unchanged.
+Sound events alone do not activate playback. When no active contribution requests
+`audio.wav`, Player omits the playback feature and operative cue settings while
+preserving required resources through other active consumers/dependencies.
+An inactive authored cue is not evidence that every WAV is dispensable. The
+Full authoring library remains intact, and Team retains its frozen permissions.
 
-A one-byte source change, an unknown additional executable source or ambiguous
-proof ownership retains the declared library conservatively. In that case a
-package can correctly have no audio feature/service and still carry WAV data.
-Likewise, a WAV referenced by an active component/service or a declared dependency
-remains required content. Restore the request in the source project to export a
-working audio package again; no source or permission is silently changed.
-
-With scheduled owner-proven Custom, only unused declared cue WAVs are candidates
-for removal. All other manifest entries remain, including ordinary project data
-and WAV files that are not declared cues. Dependencies of every retained entry
-also protect cue files, through either asset IDs or relative paths.
-
-Projects without scheduled Custom keep their established resource-closure policy;
-retained scalar preview sources are not game workers. Additional pruning enabled
-by owner proof first validates the original declared file plan, retaining reserved
-path, case-alias and backend-byte collision checks. The established path without
-scheduled Custom does not start reading unused library files.
+The resource plan still validates reserved paths, case aliases, backend-byte
+collisions and declared dependencies before publication. Re-enable audio in the
+source project and export again to restore a working audio package; package
+loading never activates an omitted feature or rewrites project code.
 
 The existing Team distribution remains a team editor. The Player game distribution is a separate launch mode and separate export. Full/Team Engine restrictions are preserved; game-system order belongs to Engine, while scenes and permitted game logic belong to Project.
 
@@ -390,17 +391,26 @@ The existing Team distribution remains a team editor. The Player game distributi
 .\outputs\my-game\Player.exe --verify-package outputs\my-game outputs\player-verification
 ```
 
-Checks cover Object/ECS states/events/images, rollback of rejected Custom, death and Restart, transition, and victory. Automatic completion uses a separate saved verification copy with increased player health; enemy behavior, attacks, and transitions run through real systems. It checks the execution route, not the difficulty balance of the shipped game.
+Checks cover Object/ECS states/events/images, native tick rollback, death and Restart, transition, and victory. Automatic completion uses a separate saved verification copy with increased player health; enemy behavior, attacks, and transitions run through real systems. It checks the execution route, not the difficulty balance of the shipped game.
 
-The explicit CPU-rendered GameHost diagnostic measurement includes simulation, Rust IPC, collisions, audio, and Vulkan/readback. The run is warmed up, then 120 frames at 1920×1080 are measured. The report contains GPU, load, mean, median, p95, and max; window presentation is measured separately. Disabling an inactive audio module excludes loading its sounds, but the authored archive remains.
+The explicit CPU-rendered GameHost diagnostic measurement includes simulation, native systems, collisions, audio, and Vulkan/readback. The run is warmed up, then 120 frames at 1920×1080 are measured. The report contains GPU, load, mean, median, p95, and max; window presentation is measured separately. Disabling an inactive audio module excludes loading its sounds, but the authored archive remains.
 
 <a id="изменение-rust-во-время-play"></a>
 
-## Changing Rust During Play
+<a id="changing-rust-during-play"></a>
 
-In Custom / Rust, select game-controller, edit update, and click **Apply Rust**; compilation runs in the background. State is declared on the first source line. When the schema changes, the application preserves previous code and offers explicit reset/migration. Switching text/graph shows supported operations and preserves other constructs as text.
+## Changing native game code
 
-JSON-packet protection and timeouts limit process errors, but the worker has normal user permissions. Use code owned by the project. The contract and examples are described in [Custom state](custom-state.md).
+Change game code in its owning native Cargo project, then build the matching
+application against its pinned SDK and package contracts. Ordinary Play does
+not compile project text and has no Apply Rust, state-declaration parser or
+script Reset/Migration dialog. A changed API or state contract needs an explicit
+compatible rebuild and verification; see [native games](native-game.md).
+
+Native code is trusted code with the application's OS permissions. Removing
+the source-backed worker also removes its process isolation and script-call
+timeout. The GameWorker UI boundary keeps mailbox operations responsive; it does
+not cancel arbitrary native calls or make an aborting game safe for its process.
 
 <a id="измерение-настоящего-окна-player"></a>
 
@@ -413,7 +423,7 @@ JSON-packet protection and timeouts limit process errors, but the worker has nor
 
 The measurement uses the same Player, GPU rendering at 1920×1080, direct sampling of the graph image by the native Vulkan painter, game UI, and window loop. It does not increase health or replace scenes or behavior. Input is ordinary, without synthetic completion: twenty enemies continue acting. After 30 warmup UI frames, at least 120 callbacks and 120 distinct completed game frames are collected. The window then closes; the report is saved to `native-frame-report.json`.
 
-In report schema 4, callback start-to-start measures the window loop: GPU bridge preparation, egui tessellation, GUI drawing, swap/vsync, and OS scheduling. Simulation, Rust IPC and Vulkan production run on a separate worker. Normal GPU presentation performs no CPU pixel readback/upload; explicit CPU/diagnostic routes retain it. `mean_fps` uses distinct successful presentation identities and their real completion times; `ui_mean_fps` uses window callbacks. Repeating an old image does not increase game FPS. Completion intervals of observed worker frames, intervals of their first UI observation, and snapshot age are recorded separately; frames skipped between observations are not counted as measured. All egui passes are included in UI/HUD costs. Step/render cost fields contain the latest completed values observed on UI frames, so their distributions cannot be treated as an independent sample of worker frames.
+In report schema 4, callback start-to-start measures the window loop: GPU bridge preparation, egui tessellation, GUI drawing, swap/vsync, and OS scheduling. Simulation, native systems and Vulkan production run on a separate worker. Normal GPU presentation performs no CPU pixel readback/upload; explicit CPU/diagnostic routes retain it. `mean_fps` uses distinct successful presentation identities and their real completion times; `ui_mean_fps` uses window callbacks. Repeating an old image does not increase game FPS. Completion intervals of observed worker frames, intervals of their first UI observation, and snapshot age are recorded separately; frames skipped between observations are not counted as measured. All egui passes are included in UI/HUD costs. Step/render cost fields contain the latest completed values observed on UI frames, so their distributions cannot be treated as an independent sample of worker frames.
 
 `presentation_samples` records each completed frame's own actor/epoch/serial,
 source revision, actual camera and Host provenance (tick/time pair, alpha,
@@ -447,25 +457,23 @@ The window requests a client area of 1920×1080 physical pixels accounting for D
 
 In Player, focus on Restart or the game viewport does not disable WASD. In the editor, input remains available after clicking the game viewport, and text-editor focus does not move the character. Left mouse button counts as an attack on press, not release.
 
-Native Player report schema 5 records the accepted document name and SHA-256 of
-its serialized `GraphDocument` before simulation in `project_evidence`.
-Player carries the labels and SHA-256 fingerprints for the planar and Rapier
-Two Arenas workloads. Only the tests compile the two complete documents from
-`benchmark_reference.rs`. They check the original source hashes against the
-report and verify both fingerprints using the stock builders. The game hash
-covers the full typed `GameProject` serialized as a JSON value with sorted
-object keys. Array order, explicit nulls and signed floating zero matter.
-The ordered map of Custom source texts is checked separately. A missing or
-unrecognized game retains the planar label and fails the game comparison.
-The reference hash and comparison scope are explicit. External assets, compiled
-workers, engine graph settings and runtime mutations are outside that comparison,
-so `shipping_game_unmodified` remains null. `measurement_valid` describes usable
-samples independently of timing budgets and reference eligibility.
-`criterion_applicable` requires the compared authored payload to match;
-`criterion_status` reports passed, failed, invalid_measurement or not_applicable. `target_met` also
-requires that eligibility. `shipping_twenty_enemy_load_met` retains its existing
-meaning of a successful rendered twenty-enemy sample, for historical consumers.
-A different workload can still provide valid measurements.
+Native Player report schema 5 records the accepted document name and SHA-256
+of its serialized `GraphDocument` before simulation in `project_evidence`.
+Production binaries contain only labels and fingerprints for native planar/Rapier
+Two Arenas. Test-only `benchmark_reference.rs` holds complete native documents;
+tests verify their source hashes and builders. The game hash covers the typed
+`GameProject` as JSON with sorted object keys, preserving array order, null and
+signed floating zero. No source-text map is part of this native API. A missing
+or unknown game keeps the planar label but fails the game comparison. Assets,
+application binaries, Engine graph settings and runtime mutations are outside
+that comparison, so `whole_shipping_game_unmodified` remains null.
+`measurement_valid` describes usable samples independently of budgets;
+`criterion_applicable` requires the matching authored payload and
+`criterion_status` distinguishes passed, failed, invalid_measurement and
+not_applicable. `target_met` also requires eligibility. A different workload can
+produce valid measurements. `shipping_twenty_enemy_load_met` still describes a
+successful rendered twenty-enemy sample for historical consumers. Historical Custom timings do not establish native
+performance and must not be combined with this changed baseline.
 
 <a id="recorded-input"></a>
 
@@ -576,14 +584,14 @@ can then reject that same document before the Host and services start. The
 ordinary Player adds no game-specific restriction. Neither path changes
 authoring permissions or loads Rust code from the project into the process.
 
-The [Player installer](../crates/player/src/install.rs) registers the linked
-[G1 systems](../crates/project-g1/src/rules.rs) and their presentation.
-GameHost runs `g1.rules` in the game process. The game uses the same window,
-input, worker, Vulkan presentation and shutdown paths as Player. The example
-rejects Custom scripts. Existing Player games retain their separate workers and
-limits. The development layout retains the intact export with its pinned Player.
-The [single-executable archive](../examples/native-game/README.md#ship-one-executable)
-pins Native Garden in its place in a new package. Neither layout starts Player or Editor.
+The [Player installer](../crates/player/src/install.rs) registers linked
+[G1 systems](../crates/project-g1/src/rules.rs) and their presentation. GameHost
+runs `g1.rules` in the game process using the same window, input, GameWorker,
+Vulkan presentation and shutdown paths as Player. All game paths are native;
+there is no compatibility Custom worker. The development layout retains the
+intact export and pinned Player. The
+[single-executable archive](../examples/native-game/README.md#ship-one-executable)
+pins Native Garden instead in a new package. Neither layout starts Player or Editor.
 
 ### Checking GPU submissions on recorded input
 
@@ -617,3 +625,17 @@ python scripts/check_player_replay.py examples/native-game/first-seed.json A/nat
   calibrate with A/A and follow the [paired Bench rules](bench.md#not-worse).
   Compare the same tick interval and effective Immediate mode. Report p99 and
   the detection limit. Inconclusive or missing data cannot establish parity.
+
+## Native settings diagnostic
+
+With `ui`, standalone Player supports `--settings-check <absolute-output-folder>`
+and optional `--choose <setting-id> <option-id> --state-root <absolute-profile>`.
+`--deny-save` is an explicit failure fixture and requires a choice/profile.
+Evidence and profile paths must be outside the sealed package. The diagnostic
+uses the game's menu when available. Each requested setting must have exactly
+one matching Choice. Only when the game has no menu can a diagnostic choice
+install a temporary panel for a scheduled instance. It drives the egui control
+and calls the native host preference API. Ordinary play never installs this
+diagnostic panel. The check verifies package hashes before and after and runs
+without a desktop window. Usability, display timing and audible output require
+separate checks. The diagnostic CLI is part of Player.

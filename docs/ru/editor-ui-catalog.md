@@ -2,9 +2,9 @@
 
 [English](../editor-ui-catalog.md) | [Русский](editor-ui-catalog.md) | [Документация](README.md)
 
-**Дизайн-предложение от 14 ноября 2026; реализация редактора не менялась.** Это ограниченный текущими исходниками реестр 74 элементов: 19 встроенных типов окон, 2 настоящие панели модулей и контракт будущих расширений, 13 вложенных/планируемых видов, 2 элемента каркаса, 7 существующих целей модальных окон приложения и 5 предлагаемых подтверждений/форм, 7 целей системных picker и отдельное подтверждение перезаписи ОС, 11 меню и 4 семейства общих элементов.
+**Дизайн от 14 ноября 2026, состав обновлён 30 декабря 2026 для нативного Editor.** В действующем реестре 68 интерфейсов. Вёрстка остаётся предложением там, где не подтверждена реализацией; удалённые Rust-интерфейсы перечислены отдельно как история.
 
-«Полный» означает покрытие перечисленных нынешних production-регистраций/целей и уже запрошенных направлений UI. Это не все возможные сочетания данных и не дизайн будущего неизвестного плагина. Новая регистрация требует своей записи/макета. Четыре разных контекста графа — root, GPU, Gameplay Systems, Rust — сохраняют разные данные, исполнение и права.
+«Полный» означает покрытие перечисленных production-регистраций/целей и согласованных направлений UI, а не все сочетания данных или неизвестные плагины. Новая регистрация требует своей записи. Графы root, GPU и Gameplay Systems имеют отдельные данные, исполнение и права; визуального Rust-графа больше нет.
 
 [Атлас макетов](../media/editor-ui-catalog/index.html) позволяет выбрать каждый интерфейс и переключить основной вид/состояния. Это средство чтения документации, его кнопки не управляют движком.
 
@@ -20,10 +20,10 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 
 ## Уточнённые предлагаемые решения
 
-Варианты представлены для оценки дизайна. Реализация пока не согласована.
+Эти варианты проходят оценку дизайна. Решение о реализации ещё не принято.
 
 - D08: + копирует текущую раскладку после ввода имени; доступные пресеты — альтернативы. D09/D10 работают с личными раскладками; D12 явно сбрасывает выбранную.
-- S02: перенос области, не дублирование; Close возвращает её в главное окно, не закрывает проект.
+- S02. Область возвращают перетаскиванием к краю другой области. Системная кнопка × закрывает все области только в этом окне.
 - P09: Show address открывает выделяемый read-only путь относительно проекта; Copy absolute path отдельно, без ручного перехода по вводу.
 - P17–P19 остаются legacy-маршрутом со стабильными ID; смена пресета идёт через D11.
 - Иконки — общая собственная векторная геометрия; overlays сначала имеют фиксированные разумные места/переполнение.
@@ -47,7 +47,6 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 | P09 | Ресурсы | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p09) | [SVG](../media/editor-ui-catalog/p09.svg) / [SVG](../media/editor-ui-catalog/p09-states.svg) / [Узкий](../media/editor-ui-catalog/p09-compact.svg) |
 | P10 | Запуск игры | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p10) | [SVG](../media/editor-ui-catalog/p10.svg) / [SVG](../media/editor-ui-catalog/p10-states.svg) |
 | P11 | Игровые системы | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p11) | [SVG](../media/editor-ui-catalog/p11.svg) / [SVG](../media/editor-ui-catalog/p11-states.svg) |
-| P12 | Custom / Rust — рядом | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p12) | [SVG](../media/editor-ui-catalog/p12.svg) / [SVG](../media/editor-ui-catalog/p12-states.svg) |
 | P13 | Custom / HLSL | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p13) | [SVG](../media/editor-ui-catalog/p13.svg) / [SVG](../media/editor-ui-catalog/p13-states.svg) |
 | P14 | Текст проекта | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p14) | [SVG](../media/editor-ui-catalog/p14.svg) / [SVG](../media/editor-ui-catalog/p14-states.svg) |
 | P15 | История / слияние | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#p15) | [SVG](../media/editor-ui-catalog/p15.svg) / [SVG](../media/editor-ui-catalog/p15-states.svg) |
@@ -63,13 +62,9 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 | V03 | Assets / корзина | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v03) | [SVG](../media/editor-ui-catalog/v03.svg) / [SVG](../media/editor-ui-catalog/v03-states.svg) |
 | V04 | Разрешение конфликтов слияния | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v04) | [SVG](../media/editor-ui-catalog/v04.svg) / [SVG](../media/editor-ui-catalog/v04-states.svg) |
 | V05 | Инспектор ноды модуля | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v05) | [SVG](../media/editor-ui-catalog/v05.svg) / [SVG](../media/editor-ui-catalog/v05-states.svg) |
-| V06 | Инспектор визуальной ноды Rust | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v06) | [SVG](../media/editor-ui-catalog/v06.svg) / [SVG](../media/editor-ui-catalog/v06-states.svg) |
-| V07 | Rust / текстовый режим | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v07) | [SVG](../media/editor-ui-catalog/v07.svg) / [SVG](../media/editor-ui-catalog/v07-states.svg) |
-| V08 | Rust / графовый режим | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v08) | [SVG](../media/editor-ui-catalog/v08.svg) / [SVG](../media/editor-ui-catalog/v08-states.svg) |
-| V09 | Восстановление состояния Custom | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v09) | [SVG](../media/editor-ui-catalog/v09.svg) / [SVG](../media/editor-ui-catalog/v09-states.svg) |
 | V10 | Карта архитектуры | Предложенный интерфейс; не реализован | [→](editor-ui-views.md#v10) | [SVG](../media/editor-ui-catalog/v10.svg) / [SVG](../media/editor-ui-catalog/v10-states.svg) |
 | S01 | Каркас редактора и раскладки | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#s01) | [SVG](../media/editor-ui-catalog/s01.svg) / [SVG](../media/editor-ui-catalog/s01-states.svg) |
-| S02 | Дополнительное нативное окно | Предложенный интерфейс; не реализован | [→](editor-ui-windows.md#s02) | [SVG](../media/editor-ui-catalog/s02.svg) / [SVG](../media/editor-ui-catalog/s02-states.svg) |
+| S02 | Дополнительное нативное окно | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#s02) | [SVG](../media/editor-ui-catalog/s02.svg) / [SVG](../media/editor-ui-catalog/s02-states.svg) |
 | N01 | Открытие проекта | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#n01) | [SVG](../media/editor-ui-catalog/n01.svg) / [SVG](../media/editor-ui-catalog/n01-states.svg) |
 | N02 | Сохранение проекта как | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#n02) | [SVG](../media/editor-ui-catalog/n02.svg) / [SVG](../media/editor-ui-catalog/n02-states.svg) |
 | N03 | Папка нового проекта | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#n03) | [SVG](../media/editor-ui-catalog/n03.svg) / [SVG](../media/editor-ui-catalog/n03-states.svg) |
@@ -95,7 +90,7 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 | M03 | Меню Tools | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m03) | [SVG](../media/editor-ui-catalog/m03.svg) / [SVG](../media/editor-ui-catalog/m03-states.svg) |
 | M04 | Меню Windows | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m04) | [SVG](../media/editor-ui-catalog/m04.svg) / [SVG](../media/editor-ui-catalog/m04-states.svg) |
 | M05 | Меню рабочей раскладки | Предложенный интерфейс; не реализован | [→](editor-ui-menus.md#m05) | [SVG](../media/editor-ui-catalog/m05.svg) / [SVG](../media/editor-ui-catalog/m05-states.svg) |
-| M06 | Меню границы областей | Предложенный интерфейс; не реализован | [→](editor-ui-menus.md#m06) | [SVG](../media/editor-ui-catalog/m06.svg) / [SVG](../media/editor-ui-catalog/m06-states.svg) |
+| M06 | Меню границы областей | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m06) | [SVG](../media/editor-ui-catalog/m06.svg) / [SVG](../media/editor-ui-catalog/m06-states.svg) |
 | M07 | Поиск добавляемой ноды | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m07) | [SVG](../media/editor-ui-catalog/m07.svg) / [SVG](../media/editor-ui-catalog/m07-states.svg) |
 | M08 | Действия ноды | Предложенный интерфейс; не реализован | [→](editor-ui-menus.md#m08) | [SVG](../media/editor-ui-catalog/m08.svg) / [SVG](../media/editor-ui-catalog/m08-states.svg) |
 | M09 | Контекстное меню ресурса | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m09) | [SVG](../media/editor-ui-catalog/m09.svg) / [SVG](../media/editor-ui-catalog/m09-states.svg) |
@@ -106,10 +101,25 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 | C03 | Справка и обратная связь иконок/пинов | Общее семейство элементов; предлагаемый стандарт | [→](editor-ui-views.md#c03) | [SVG](../media/editor-ui-catalog/c03.svg) / [SVG](../media/editor-ui-catalog/c03-states.svg) |
 | C04 | Трансформации, цвет и стандартные элементы | Общее семейство элементов; предлагаемый стандарт | [→](editor-ui-views.md#c04) | [SVG](../media/editor-ui-catalog/c04.svg) / [SVG](../media/editor-ui-catalog/c04-states.svg) |
 | V11 | GPU-граф / пример Deferred | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v11) | [SVG](../media/editor-ui-catalog/v11.svg) / [SVG](../media/editor-ui-catalog/v11-states.svg) |
-| V12 | Rust / пример scalar-графа | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v12) | [SVG](../media/editor-ui-catalog/v12.svg) / [SVG](../media/editor-ui-catalog/v12-states.svg) |
 | V13 | JSON игрового расписания | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v13) | [SVG](../media/editor-ui-catalog/v13.svg) / [SVG](../media/editor-ui-catalog/v13-states.svg) |
 | D13 | Операция с исходником сцены | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#d13) | [SVG](../media/editor-ui-catalog/d13.svg) / [SVG](../media/editor-ui-catalog/d13-states.svg) |
 | D14 | Переименование объекта | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#d14) | [SVG](../media/editor-ui-catalog/d14.svg) / [SVG](../media/editor-ui-catalog/d14-states.svg) |
+
+## Удалённые интерфейсы
+
+Это исторические якоря и неизменённые макеты, не доступные функции и не запланированные заглушки. Нативный путь: [native-game.md](native-game.md).
+
+- [P12 — Custom / Rust — рядом](editor-ui-windows.md#p12)
+
+- [V06 — Инспектор визуальной ноды Rust](editor-ui-views.md#v06)
+
+- [V07 — Rust / текстовый режим](editor-ui-views.md#v07)
+
+- [V08 — Rust / графовый режим](editor-ui-views.md#v08)
+
+- [V09 — Восстановление состояния Custom](editor-ui-views.md#v09)
+
+- [V12 — Rust / пример scalar-графа](editor-ui-views.md#v12)
 
 ## Проверка и воспроизведение
 

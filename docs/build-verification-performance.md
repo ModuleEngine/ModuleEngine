@@ -57,7 +57,7 @@ Editor and other application code retain Debug optimization, assertions and
 overflow checks; the release profile and dependency pins are unchanged.
 This does not skip integrity checks, remove proof inputs or broaden cache admission.
 The exact root `Cargo.toml` is itself a freshness input, so this change invalidates
-the previous SDK proof. Generated Custom workspaces have independent profiles.
+the previous SDK proof.
 
 The P0 evidence (`outputs/p0-stabilization-20261017/debug-baseline-results.json`, local artifact, unavailable in the repository)
 records the unchanged Scene-preparation test failing its 30-second deadline before
@@ -120,7 +120,7 @@ Shared CI setup calls `Swatinem/rust-cache` with the verified compatibility pref
 from `ci_cache.py`. The prefix binds the OS image, compiler paths and versions,
 Python context, dependency pins and verification policy. All jobs on an OS can
 restore Cargo dependencies. Only the workspace job saves them. Target and bin
-caching are disabled. Custom workers, SDKs, projects and reports stay on their VM.
+caching are disabled. SDKs, projects and reports stay on their VM.
 
 Every locked dependency fetch, Clippy, contracts, selected native/package route and
 artifact check still runs after restoration. A hit does not skip a verification

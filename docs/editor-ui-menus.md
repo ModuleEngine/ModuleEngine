@@ -255,25 +255,25 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 ## M06 — Area-border menu
 
-**Proposed surface; not implemented.**
+**Current surface; proposed layout.**
 
 **Purpose:** Expose context-appropriate commands without changing the document merely by opening the menu.
 
-**Entry:** Area border RMB / header menu
+**Entry:** Open Area from the pane header. The main window and detached windows share the same menu.
 
 **Access and scope:** Actual source/Team, selected scope and command guards remain authoritative.
 
-**Sources:** [docs/editor-clarity-plan.md](editor-clarity-plan.md), [docs/editor-ui-spec.md](editor-ui-spec.md)
+**Sources:** [crates/editor/src/dock.rs::area_menu](../crates/editor/src/dock.rs), [docs/editor-ui-spec.md](editor-ui-spec.md)
 
 ### Requirements
 
 - Define split by visible divider and resulting placement, then map it to the current Axis implementation; no ambiguous H/V letters.
 
-- Join previews surviving content and discards no document/tool draft; last main area leaves a safe fallback.
+- Close removes the selected area. The menu shows which neighbors remain. The final main area cannot be closed.
 
 - Divider hit region wins over graph RMB; Escape cancels preview/capture, menus also have a keyboard/header route.
 
-**Actions / controls:** `Split Vertically — Left/Right`, `Split Horizontally — Top/Bottom`, `Join — keep selected neighbor`, `Move to New Window`, `Return to Main Window`
+**Actions / controls:** `Split horizontally`, `Split vertically`, `Close area · keep neighboring area`, `Move to new window`
 
 ### States
 
@@ -318,9 +318,9 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 - RMB release after a pan never opens the search; insertion uses the pointer’s original scope/position.
 
-- Root/GPU descriptors differ; Gameplay Systems uses its system palette and Rust only supported visual operations.
+- Root/GPU descriptors differ; Gameplay Systems uses its installed native system palette.
 
-- Enter confirms an enabled result, Escape closes; no decorative unavailable nodes and no arbitrary Rust AST creation.
+- Enter confirms an enabled result, Escape closes; no decorative unavailable nodes or source-code editing.
 
 **Actions / controls:** `Search nodes`, `Scope`, `Compatible categories`, `Create selected`
 

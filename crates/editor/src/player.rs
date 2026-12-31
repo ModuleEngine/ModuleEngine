@@ -11,11 +11,11 @@ use std::path::Path;
 pub fn run(
     document: GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
 ) -> Result<(), String> {
     let host = module_engine_player::ui::prepare_host(|| {
-        crate::game_host::new(document, root, compile_root, kind)
+        crate::game_host::new(document, root, native_root, kind)
     })?;
     module_engine_player::run_host(host)
 }
@@ -23,12 +23,12 @@ pub fn run(
 pub fn run_benchmark(
     document: GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
     folder: &Path,
 ) -> Result<(), String> {
     let host = module_engine_player::ui::prepare_host(|| {
-        crate::game_host::new(document, root, compile_root, kind)
+        crate::game_host::new(document, root, native_root, kind)
     })?;
     module_engine_player::run_benchmark_host(host, folder)
 }

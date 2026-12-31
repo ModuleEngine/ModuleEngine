@@ -20,19 +20,44 @@ live = local("native_garden_live")
 
 
 class StandTests(unittest.TestCase):
-    def test_reference_gate_uses_only_reference_fields_and_both_frame_counts(self):
-        reference = local("garden_reference_control")
-        path = Path(__file__).resolve().parents[1] / "crates/player/src/ui.rs"
-        current = path.read_text(encoding="utf-8")
-        gate, completion = reference.stand_sections(current)
-        self.assertNotIn("min_tick", gate + completion)
-        self.assertNotIn("reached_target", completion)
-        self.assertIn("stand_control::covered(", completion)
-        self.assertIn("self.samples.len() >= self.target_frames && self.game_frames.len() >= self.target_frames",
-                      completion)
-        self.assertIn("R* does not support diagnostic lockstep", gate)
-        with self.assertRaisesRegex(ValueError, "anchor"):
-            reference.stand_sections(current.replace("self.reached_target()", "unknown_condition()"))
+    def test_native_reference_requires_its_own_player_for_both_modes(self):
+        ref = local("garden_reference_control")
+        r, a = "a" * 64, "b" * 64
+        record = {"commit": ref.REFERENCE, "tree": ref.REFERENCE_TREE, "player": {"sha256": r},
+                  "origins": {"R": {"sha256": r}, "A": {"sha256": a}}}
+        modes = ref.reference_modes(record, r, a)
+        self.assertEqual({mode["sha256"] for mode in modes.values()}, {r})
+        self.assertFalse(modes["R"]["stand_control"])
+        self.assertTrue(modes["I"]["stand_control"])
+        for bad, reference, candidate in ((record, a, a), (record, r, r),
+                                           (dict(record, tree="wrong"), r, a),
+                                           (dict(record, commit="obsolete"), r, a),
+                                           (dict(record, player={"sha256": a}), r, a)):
+            with self.assertRaises(ValueError):
+                ref.reference_modes(bad, reference, candidate)
+
+    def test_reference_checks_frame_limit_and_gated_report_without_diagnostic_treatments(self):
+        ref = local("garden_reference_control")
+        settings = {"MODULE_ENGINE_BENCHMARK_FRAMES": "2400", "MODULE_ENGINE_BENCHMARK_PROFILING": "off"}
+        sha = "a" * 64
+        for label in ("R", "I"):
+            mode = {"sha256": sha, "stand_control": label == "I"}
+            launch = {"label": label, "sha256": sha, "settings": dict(settings)}
+            report = {"unique_game_frames": 2400}
+            if label == "I":
+                launch["settings"]["MODULE_ENGINE_BENCH_STAND_CONFIG"] = "gate.json"
+                report["stand_control"] = {"diagnostic_lockstep": False}
+            ref.check_launch(mode, launch, report)
+            wrong = dict(report, unique_game_frames=2399) if label == "R" else dict(
+                report, stand_control={"diagnostic_lockstep": True})
+            for bad, result in ((dict(launch, sha256="b" * 64), report), (launch, wrong),
+                                (dict(launch, label="I" if label == "R" else "R"), report),
+                                (dict(launch, settings=dict(launch["settings"], MODULE_ENGINE_BENCH_GPU_EVIDENCE="1")), report),
+                                (dict(launch, settings=dict(launch["settings"], MODULE_ENGINE_BENCHMARK_MIN_TICK="300")), report),
+                                (launch, {"unique_game_frames": 2400} if label == "I" else
+                                 dict(report, stand_control={"diagnostic_lockstep": False}))):
+                with self.assertRaises(ValueError):
+                    ref.check_launch(mode, bad, result)
 
     def test_startup_requires_stable_geometry_and_cannot_reacquire_focus(self):
         gate = live.StartupVisibility()

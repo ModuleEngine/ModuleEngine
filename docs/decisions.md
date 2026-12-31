@@ -6,6 +6,8 @@
 
 This log separates the accepted product scope from selected implementation details. A capability is considered implemented only together with its limitations and verification.
 
+**Native game decision, 30 December 2026.** Before MAU, move the game checks to [native projects](native-game.md) and remove per-node Rust compilation and execution. Current projects bind registered systems. Changing a rule requires a new build. The data contract is `module-engine-data-api/v5`. Keep legacy files intact on refusal. The [previous decision log](https://github.com/ModuleEngine/ModuleEngine/blob/6fee91cbedd31c6d5246a7831f1122aed7d4c484/docs/decisions.md) records the superseded 0.x scripting choices.
+
 <a id="принято-для-02"></a>
 
 ## Accepted for 0.2
@@ -14,9 +16,7 @@ This log separates the accepted product scope from selected implementation detai
 | --- | --- |
 | The first GPU backend for game rendering is Vulkan. | Real raster/compute passes and resources, forward/deferred graphs. Other game-rendering graphics APIs come later. |
 | Custom HLSL is ordinary text for a standalone pass. | The manifest describes the stage, entry points, and resources; code is available in the project. |
-| Rust Custom really compiles and applies without restarting the editor. | rustc diagnostics, a separate candidate, and preservation of the previous working version. |
-| Rust controls execution through portable typed commands. | The same logic works with both worlds and a registered renderer; direct Vulkan calls from ScriptContext are not provided. |
-| Visual Rust support expands gradually. | Unsupported constructs are preserved as opaque text and can compile as ordinary Rust. |
+| Earlier Rust authoring experiment, retired | Current projects use [native registered systems](native-game.md). |
 | Local undo/redo, checkpoints, diff, and three-way merge are needed now. | Conflicts are preserved explicitly; live coediting is deferred. |
 | The first AA is current-frame FXAA. | Temporal AA and temporal resources are deferred. |
 | Export includes files, tool versions, and restoration with downloads. | A full offline SDK is not packaged; internet access during restoration is permitted. |
@@ -27,11 +27,10 @@ This log separates the accepted product scope from selected implementation detai
 ## Selected Implementation Details
 
 - Native Vulkan presentation uses opaque Core GPU leases and explicit application-supplied targets to remove the GPU→CPU→GPU pixel roundtrip while keeping Host/Core independent of native APIs. Windows and Linux use the same logical Vulkan device for graph production and egui sampling. Four producer leases and actual consumer GPU completion bound reuse. The [Player contract](player.md#native-gpu-presentation) defines publication, cancellation and diagnostics. The [R2.1 device decision](#r21-device-prototype) defines the producer's slots and deletion. The [historical October async stage](archive/gpu-async-20261018.md) and [GPU presentation report](archive/gpu-presentation-20261018.md) give source-bound checks and their limits.
-- Rust compiles into a worker executable and exchanges owned JSON packets without a Rust DLL ABI. In 0.2/0.3, a worker was created on every tick. In 0.4, the process is persistent, state is explicitly declared and owned by the host; a timeout stops the worker, and the next tick restores the last accepted state. This does not isolate OS access or promise migration of globals.
-- The root Cargo.lock is authoritative for worker dependencies as well. The generated worker build checks package versions and sources before an offline --locked build; its own package has the technical version 0.0.0.
+- The game Cargo package links the required native rules. The SDK pins the data contract. No Rust DLL ABI is assumed.
 - Tools are pinned in toolchain-manifest.json: Rust 1.99.0, DXC 1.9.2609.5. Doctor does not modify the system; explicit Restore installs tools into the project directory and verifies DXC hashes.
 - History stores document snapshots, and merge normalizes nodes by ID and connections by input. A conflict leaves the base value in the preview document and both alternatives in the report.
-- Resources use AssetId, a relative path, and SHA-256. HLSL include dependencies are exported recursively; a macro in place of an include name is rejected.
+- Resources use AssetId, a relative path and SHA-256. Resolve HLSL includes recursively and reject macros in place of file names. Team keeps the required authoring dependencies. Player receives the [compiled variants and their ID table](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши).
 - The 0.1 software renderer is retained as a separate module.
 
 
@@ -59,7 +58,7 @@ the staged ECS journal and validation remain Core contracts. Start typed
 gameplay access with ARPG-owned `Actor`, `Health`, `Melee` and `Ai`, alongside
 Core's existing native `Transform`. The ARPG package owns its gameplay types
 and admits them through registered schemas. The saved documents, Editor and
-Rust IPC continue to use the portable representation. Verify typed access
+public data exchange continue to use the portable representation. Verify typed access
 against the same authored values, rejection and retry contracts.
 
 In the 20-enemy Release encounter, those four types accounted for 97.96%
@@ -159,7 +158,7 @@ The team adopted these implementation rules. The individual details have no sepa
 2. An invalid candidate preserves its text and the last working version, and diagnostics show its rejection.
 3. Migration does not overwrite the source during loading; writing an existing file creates a backup.
 4. Module IDs and their ports must remain stable. An incompatible change will require explicit migration.
-5. Rust node positions can be transferred only when matching is unambiguous. Current limitations are described in Custom; full persistent AST IDs are not yet promised.
+5. Preserve stable graph node IDs across data edits. Rebuilding a native rule is a separate action.
 
 Further product decisions are in [open questions](questions.md).
 
@@ -173,11 +172,11 @@ Further product decisions are in [open questions](questions.md).
 | Object/Component fields belong to actual participants. | Selected object and attach/detach; Global/Module fields are in Project Settings. |
 | Independent Blender-like Engine/Project areas. | Split/join/resize/type selection, personal persistence, separate cameras/navigation with a shared runtime. |
 | Engine owns architecture and exposure. | Project changes declared ranges/ready variants/conditions; new/reordered passes are prohibited. |
-| Graph/HLSL/Custom Rust hot apply is available now. | Native world/renderer/UI Rust requires a build; hot native modules come later. |
-| Team never includes Engine. | Explicit package marker, frozen blueprint and gameplay whitelist, .sdk for compiled Custom. |
+| Graph and HLSL candidates can be applied while running. | Native code changes require a build. |
+| Team has a frozen Engine. | The package marker and blueprint restrict edits to exposed game data. |
 | Full authoring requires a complete compatible source inventory. | Version/required files/active module paths are checked; legitimate source edits are marked modified. Tool availability is separate. |
 
-Working details: .module-engine-package.json; personal .user/<profile>/<workspace>.json outside the document; the gameplay whitelist covers only active custom.rust.update; the SDK lock is a subset of the full lock by name/version/source. Team backend pins cover the HLSL include closure and tools; ordinary game assets remain game data. The mode is policy, not an adversarial security boundary.
+`.module-engine-package.json` identifies the package. `.user/<profile>/<workspace>.json` holds personal layout outside the document. Team backend pins cover HLSL includes and tools. Ordinary game assets remain game data. These checks enforce the editing policy. They do not isolate untrusted native code.
 
 Historical 0.3 boundary: the inactive archive was preserved by Full/local history and excluded from runtime/Team; Networking was a schema test fixture; FXAA/off and ACES/Reinhard worked. Transform/Color in the old Object Inspector changed the preview; authored game scenes and an importer did not yet exist. In 0.4, new game scenes are saved separately; the previous windows remain as legacy. Known first-party pins from older stages are updated through an explicit compatibility list; third-party conflicts are preserved; current migration details are in [graph-format.md](graph-format.md).
 
@@ -195,8 +194,8 @@ Historical 0.3 boundary: the inactive archive was preserved by Full/local histor
 | Custom static models, textures, and simple materials are needed now. | glTF/GLB, PNG/JPEG, and opaque base-color on the GPU; skeletons, transparency, and full PBR are deferred. |
 | Collisions block movement; attacks use areas. | Controlled bodies/rectangles, without dynamic rigid bodies or navmesh. |
 | Basic audio plays in response to events. | A separate audio system and Windows WAV endpoint, one voice; spatial audio/mixer later. |
-| Rust Custom preserves explicitly declared state. | Persistent worker and transactional JSON packets; compatible hot apply preserves state, while an incompatible change requires explicit reset/migration. |
-| The standalone game targets Windows first. | A Player package with prebuilt workers/SPIR-V, without SDK/Rust/DXC on the player's machine. Native editor code is not yet physically excluded from the shared executable. |
+| A system owns its state. | A rejected native step rolls back staged state and commands. |
+| The initial standalone game targeted Windows. | Current [Player delivery](player.md) uses native systems and compiled shaders. |
 | The criterion is 60 FPS, 1080p, up to 20 active enemies on the current PC and fixed content. | Processing and real window measurements publish load, mean/p95/max, and disclose scope; unit tests or renderer-only FPS do not substitute for verification of the finished game. |
 | Documentation accompanies changes. | API/contracts, the purpose of each module, data, actual editor actions, checks, and boundaries are described in docs. |
 
@@ -234,7 +233,7 @@ Acceptance requires a classified inventory of product text, applicable tests and
 The approved design separates fixed 60 Hz simulation from more frequent, genuine
 interpolated presentation to address the measured Player cadence failure.
 Conventional interpolation between completed states adds about one fixed tick
-of visual delay. It must preserve authoritative gameplay, input/event/Custom
+of visual delay. It must preserve authoritative gameplay, input, events and system
 execution, authored data and the existing mean/p95/load criteria. Additional
 sub-tick frames must use changed evaluated poses or camera; repeating the same
 presentation or changing counters/timestamps cannot establish a performance pass.

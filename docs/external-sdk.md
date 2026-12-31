@@ -191,7 +191,10 @@ The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
 `module_engine_player::run_host_with_ui`. The software renderer draws the scene on the CPU.
 The native Player window requires a Vulkan-capable device and driver for
-presentation. To check the simulation without opening a window, run the EXE
+presentation. Its UI uses built-in shaders. This software scene ships without
+`spirv.json` or `.spirv/`. A game that actually uses a Vulkan render graph
+still requires its exported shader catalog and matching artifacts.
+To check the simulation without opening a window, run the EXE
 without arguments. This check does not measure frame rate or when the image
 appears on screen.
 
@@ -232,17 +235,17 @@ rejected field values, a failed partial write with a successful retry and two
 competing publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
-The counter selects only the `ui` feature. Its game and packer start with the
-native catalog and register the counter explicitly. The stock `example.spin`
-extension, Custom script nodes, their delivery sources and the precompiled
-worker provider are absent from this catalog. The UI checks the ownership of
-compiled game contributions without installing those stock extensions.
+The counter selects only `ui`. Its game and packer start with the native
+catalog and register the counter explicitly. They omit the stock `example.spin`
+extension. All catalogs omit retired script contracts, worker providers and
+source compilers. The UI validates the exact native game contribution owner.
 
-The stock `composition_at` and `composition_with` entry points keep the example
-and script contracts. Stock packages use only precompiled workers. The Editor
-retains compilation and export. Existing Custom packages may still carry source
-in their manifests. The source SDK is a development input. Registration checks
-do not prove that shared Rust dependencies or their bytes are absent from a binary.
+Stock `composition_at` and `composition_with` retain the native rotation
+example; `native_game_with` omits it. Native systems run linked code and do not
+load Rust from project JSON. The source SDK is a development input for an
+explicit application build, never a Player launch requirement. Registration
+checks do not prove that shared Rust dependency bytes are absent from a binary.
+See [native games](native-game.md).
 
 The [reference delivery check](player.md#reference-delivery) covers both the
 game folder and the comparison ZIP. Run it on the game, including its executable
@@ -308,15 +311,17 @@ even after package and lock hashes are refreshed.
 
 <a id="sdk-upgrade-check"></a>
 
-**SDK upgrade check.** The Linux [Player job](ci.md) uses the external
-counter template and SDK from [the revision before the ModuleData change](https://github.com/ModuleEngine/ModuleEngine/commit/2e3193a3b39853c4e45f24142a11726c7569d21f).
-After the first build the check keeps the original project, tools and
-`Cargo.lock`. It changes SDK sources, checks rejection with the old pin, updates
-the pin explicitly and rebuilds offline with locked dependencies. It then
-repeats the switch back. Each version must pass the seven original consumer
-tests, seal a game and run it for 120 ticks with the active source and SDK
-directories moved aside. This checks one source-compatible consumer. Code
-that depended on the former concrete map type can require changes.
+**SDK upgrade check.** The Linux [Player job](ci.md) takes the counter project
+and tools from the [first native reference for this check](https://github.com/ModuleEngine/ModuleEngine/commit/30efe2af6bc34fb1905bd2ee9c3426b224c94d5e).
+Both SDKs implement the v5 data contract. Their Core graph validators differ in
+how they check module pins. After the initial build the consumer's sources,
+tools and `Cargo.lock` stay fixed. On each switch the stale SDK pin must fail.
+The check explicitly updates the pin and rebuilds offline, then repeats the
+procedure to return to the original SDK. Before the switch, after it and after
+rollback, the project must pass all eight consumer tests, seal the game and
+run 120 ticks with its source and SDK directories moved aside. This covers one
+source-compatible native project. Projects using the retired scripting API
+are outside that contract.
 
 For native debugging, use the external project's ordinary dev build with its
 locked dependencies. On Windows retain the MSVC executable and matching PDB and
@@ -330,8 +335,10 @@ with that same author and exact source SHA. The second route accepts only the
 successful, source-bound first delivery and its complete file inventories. It
 relocates A, B and A-data, removes SDK/Cargo locators from the launch environment
 and opens their real native Player windows. The stock `EFRAME_SCREENSHOT_TO`
-path captures after two submissions and exits normally. Inspect the object's
-colors in A and A-data; a different UI alone does not establish the data change.
+path captures after two submissions and exits normally. For A and A-data,
+the check requires the red component to drop from highest to lowest while
+green and blue stay unchanged on the central object. Matching pixels must
+cover at least 1% of the frame. Inspect the two object colors as well.
 These captures do not establish OS display timing or physical input.
 
 A successful source-only check is not evidence of Cargo

@@ -158,16 +158,20 @@ def package_check(package):
         relative = Path(name)
         require(not relative.is_absolute() and ".." not in relative.parts, "Unsafe sealed file")
         require(sha(package / relative) == expected, f"Invalid sealed input {package}/{name}")
-    worker_name = "scripts/game-controller/worker.exe"
-    require(worker_name in manifest["files"], "No actual packaged Custom worker")
+    require(manifest["project"] in manifest["files"], "Project not covered by seal")
+    require("arpg" in manifest["native_features"], "Missing native controller feature")
+    require(not any(Path(n).parts[0].lower() == "scripts" or Path(n).suffix.lower() == ".rs"
+                    for n in manifest["files"]), "Unexpected code in packaged assets")
     document = read(package / manifest["project"])
-    script = read(package / "scripts/game-controller/script.json")
-    source_json_hash = hashlib.sha256(json.dumps(script["source"], ensure_ascii=False,
+    controllers = [node for stage in document["game"]["execution"]["stages"]
+                   for node in stage["nodes"] if node["id"] == "game-controller"]
+    require(len(controllers) == 1 and controllers[0]["module"] == "game.interaction-feedback",
+            "Expected one native Two Arenas controller")
+    controller_hash = hashlib.sha256(json.dumps(controllers[0], ensure_ascii=False, sort_keys=True,
                                                separators=(",", ":")).encode()).hexdigest()
     return {"seal_sha256": sha(package / "player.json"), "files": manifest["files"],
             "features": sorted(manifest["native_features"]), "project_sha256": sha(package / manifest["project"]),
-            "worker_sha256": manifest["files"][worker_name], "worker_path": str((package / worker_name).resolve()),
-            "worker_source_json_sha256":source_json_hash,
+            "native_controller_sha256":controller_hash,
             "document": document}
 
 
@@ -353,14 +357,13 @@ def validate_case(folder, aa, package, assignments, source_variant=None):
     require(header["aa"] == aa and header["compiled_features"] == package["features"], "Wrong probe features")
     require("RTX 4080 SUPER" in header["device"], "Not the physical reference adapter")
     require(header["services_enabled"] is False, "Wrong diagnostic audio scope")
-    require(sha(header["worker_executable"]) == package["worker_sha256"]
-            and os.path.samefile(header["worker_executable"], package["worker_path"]), "Probe did not execute the sealed worker")
-    require(header["worker_source_json_sha256"] == package["worker_source_json_sha256"], "Actual Custom source differs from seal")
+    require(header["native_controller_sha256"] == package["native_controller_sha256"],
+            "Actual native controller differs from the sealed document")
     expected_ids = {int(x["owner"]) for x in assignments["owners"]}
     for r in ticks:
         require({x["owner"] for x in r["owners"]} == expected_ids and len(r["owners"]) == 50, "Not all 50 owners")
         require(all(x["vertices"] > 0 and x["primitives"] > 0 and len(x["pose_hash"]) == 32 for x in r["owners"]), "Missing posed geometry")
-        require(r["custom_state"]["ticks"] == r["tick"], "Custom did not run")
+        require(r["controller_state"]["ticks"] == r["tick"], "Native controller did not run")
         # No guessed status key; preserve complete diagnostics, check stock keys actually emitted.
         require(r["diagnostics"].get("status") == "Playing", f"Not Playing at {r['tick']}: {r['diagnostics']}")
         require(r["diagnostics"].get("active_enemies") == 50, f"Not 50 live Fox at {r['tick']}")

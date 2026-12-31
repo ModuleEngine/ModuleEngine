@@ -116,16 +116,8 @@ pub(crate) fn team_tools(
 fn project(document: &GraphDocument, modules: &ModuleRegistry) -> GraphDocument {
     let mut prepared = document.clone();
     retain_dependencies(&mut prepared.root, modules, false);
-    let (mut rust_ids, mut shader_ids) = (BTreeSet::new(), BTreeSet::new());
-    source_ids(&prepared.root, modules, &mut rust_ids, &mut shader_ids);
-    // A scheduled system is executable even when it has no graph output. Its
-    // order, resource bindings, dependencies and enabled modules are untouched.
-    if let Some(game) = &prepared.game {
-        rust_ids.extend(crate::game_host::script_ids(game, modules));
-    }
-    prepared
-        .custom_sources
-        .retain(|id, _| rust_ids.contains(id));
+    let mut shader_ids = BTreeSet::new();
+    source_ids(&prepared.root, modules, &mut shader_ids);
     prepared
         .shader_sources
         .retain(|id, _| shader_ids.contains(id));
@@ -171,12 +163,7 @@ fn retain_dependencies(graph: &mut Graph, modules: &ModuleRegistry, nested: bool
     }
 }
 
-fn source_ids(
-    graph: &Graph,
-    modules: &ModuleRegistry,
-    rust: &mut BTreeSet<String>,
-    hlsl: &mut BTreeSet<String>,
-) {
+fn source_ids(graph: &Graph, modules: &ModuleRegistry, hlsl: &mut BTreeSet<String>) {
     for node in &graph.nodes {
         if let Some(id) = node
             .params
@@ -187,14 +174,11 @@ fn source_ids(
                 Some(DeliverySourceKind::Hlsl) => {
                     hlsl.insert(id.into());
                 }
-                Some(DeliverySourceKind::Rust) => {
-                    rust.insert(id.into());
-                }
                 None => {}
             }
         }
         if let Some(inner) = &node.subgraph {
-            source_ids(inner, modules, rust, hlsl);
+            source_ids(inner, modules, hlsl);
         }
     }
 }
@@ -349,19 +333,30 @@ pub(crate) mod tests {
         assert_eq!(prepare(&prepared, &backend()).unwrap(), prepared);
         assert_eq!(serde_json::to_vec(&document).unwrap(), before);
 
-        let guard = module_engine_script::TestArtifactGuard::new(
+        let guard = module_engine_jobs::TestArtifactGuard::new(
             &std::env::temp_dir(),
             "runtime-closure-metadata",
         )
         .unwrap();
+        // The Team document still retains the original blueprint, including
+        // inactive shaders. Packaging it verbatim must fail even for software.
         write_metadata(guard.path(), &prepared, &["ui"]);
+        assert!(
+            module_engine_player::package::validate_package_metadata(guard.path())
+                .unwrap_err()
+                .contains("shader_sources")
+        );
+        let composition = crate::host::composition_at(&backend()).unwrap();
+        let player = EngineProfile::player_projection(&prepared, &composition).unwrap();
+        write_metadata(guard.path(), &player, &["ui"]);
         assert_eq!(
             module_engine_player::package::validate_package_metadata(guard.path()).unwrap(),
-            prepared
+            player
         );
         // The loader remains strict. It must not silently project or ignore an
         // unknown node when a package was produced with inconsistent features.
-        write_metadata(guard.path(), &document, &["ui"]);
+        let unsupported = EngineProfile::player_projection(&document, &composition).unwrap();
+        write_metadata(guard.path(), &unsupported, &["ui"]);
         let error =
             module_engine_player::package::validate_package_metadata(guard.path()).unwrap_err();
         assert!(
@@ -372,131 +367,6 @@ pub(crate) mod tests {
             crate::game_package::native_feature_key(&document, &backend())
                 .unwrap_err()
                 .contains("render.vulkan")
-        );
-    }
-
-    #[test]
-    fn recursive_projection_keeps_shared_sources_and_all_scheduled_rust_contracts() {
-        let mut document = software_with_inactive_vulkan();
-        let nested_alternative = document
-            .root
-            .nodes
-            .iter()
-            .find(|node| node.id == "alternative")
-            .unwrap()
-            .clone();
-        let renderer = document
-            .root
-            .nodes
-            .iter_mut()
-            .find(|node| node.id == "renderer")
-            .unwrap();
-        let nested = renderer.subgraph.as_mut().unwrap();
-        nested.nodes.push(nested_alternative);
-        nested
-            .edges
-            .push(make_edge("scene-in", "value", "alternative", "scene"));
-        nested.nodes.extend([
-            make_node(
-                "dead-clock",
-                "clock.time",
-                "Unused clock",
-                [0., 0.],
-                json!({}),
-            ),
-            make_node(
-                "dead-base",
-                "scalar.value",
-                "Unused value",
-                [0., 0.],
-                json!({"value":1.}),
-            ),
-            make_node(
-                "dead-rust",
-                "custom.rust",
-                "Shared source",
-                [0., 0.],
-                json!({"source_id":"speed"}),
-            ),
-        ]);
-        nested.edges.extend([
-            make_edge("dead-clock", "value", "dead-rust", "time"),
-            make_edge("dead-base", "value", "dead-rust", "base"),
-        ]);
-        let game = document.game.as_mut().unwrap();
-        game.execution = ExecutionGraph {
-            resources: [
-                ("world", "GameWorld"),
-                ("input", "GameInput"),
-                ("events", "GameEvents"),
-            ]
-            .into_iter()
-            .map(|(name, data_type)| SystemResource {
-                name: name.into(),
-                data_type: data_type.into(),
-                external: true,
-                initial: serde_json::Value::Null,
-            })
-            .collect(),
-            stages: vec![SystemStage {
-                name: "Update".into(),
-                nodes: vec![SystemNode {
-                    id: "scheduled".into(),
-                    module: "custom.rust.update".into(),
-                    params: json!({"source_id":"scheduled","components":[]}),
-                    bindings: ["world", "input", "events"]
-                        .into_iter()
-                        .map(|id| (id.into(), id.into()))
-                        .collect(),
-                    after: vec![],
-                }],
-            }],
-        };
-        document.custom_sources.insert(
-            "scheduled".into(),
-            "fn update(_ctx: &mut ScriptContext) {}".into(),
-        );
-        document
-            .custom_sources
-            .insert("unreferenced".into(), "preserve only in author".into());
-        publish(&mut document);
-        let before = serde_json::to_vec(&document).unwrap();
-        let prepared = prepare(&document, &backend()).unwrap();
-        let inner = prepared
-            .root
-            .nodes
-            .iter()
-            .find(|node| node.id == "renderer")
-            .unwrap()
-            .subgraph
-            .as_ref()
-            .unwrap();
-        assert_eq!(
-            inner
-                .nodes
-                .iter()
-                .map(|node| node.id.as_str())
-                .collect::<Vec<_>>(),
-            ["scene-in", "rasterizer", "frame-out"]
-        );
-        assert_eq!(
-            prepared
-                .custom_sources
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["scheduled", "speed"]
-        );
-        assert!(prepared.shader_sources.is_empty());
-        assert_eq!(
-            prepared.game.as_ref().unwrap().execution,
-            document.game.as_ref().unwrap().execution
-        );
-        assert_eq!(prepared.engine_lock, document.engine_lock);
-        assert_eq!(serde_json::to_vec(&document).unwrap(), before);
-        assert_eq!(
-            crate::game_package::native_feature_key(&prepared, &backend()).unwrap(),
-            "ui"
         );
     }
 
@@ -549,7 +419,7 @@ pub(crate) mod tests {
 
     #[test]
     fn active_shader_include_closure_is_transitive_and_missing_active_files_fail() {
-        let guard = module_engine_script::TestArtifactGuard::new(
+        let guard = module_engine_jobs::TestArtifactGuard::new(
             &std::env::temp_dir(),
             "runtime-shader-closure",
         )
@@ -658,7 +528,7 @@ pub(crate) mod tests {
         );
         assert!(profile.blueprint.shader_sources["inactive-shader"].contains("missing-inactive"));
         let guard =
-            module_engine_script::TestArtifactGuard::new(&std::env::temp_dir(), "runtime-team-new")
+            module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "runtime-team-new")
                 .unwrap();
         let team = crate::distribution::detect(
             &guard.path().join("project.json"),
@@ -674,7 +544,6 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(fresh.root, prepared.root);
         assert_eq!(fresh.shader_sources, prepared.shader_sources);
-        assert_eq!(fresh.custom_sources, prepared.custom_sources);
         assert_eq!(fresh.engine_profile, prepared.engine_profile);
         assert_eq!(fresh.engine_lock, prepared.engine_lock);
         assert_eq!(fresh.module_versions, prepared.module_versions);
@@ -710,8 +579,7 @@ pub(crate) mod tests {
         let parent = backend().join("work/g1-20261027");
         fs::create_dir_all(&parent).unwrap();
         let guard =
-            module_engine_script::TestArtifactGuard::new(&parent, "g1-team-runtime-prepare")
-                .unwrap();
+            module_engine_jobs::TestArtifactGuard::new(&parent, "g1-team-runtime-prepare").unwrap();
         let team = crate::distribution::detect(
             &guard.path().join("project.json"),
             &delivered,
@@ -738,12 +606,10 @@ pub(crate) mod tests {
             module_engine_host::HostOptions {
                 asset_root: source,
                 backend_root: None,
-                compile_root: None,
                 render: module_engine_host::RenderMode::Headless {
                     world_node: "world".into(),
                 },
                 services: module_engine_host_services::HostServiceRegistry::new(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,

@@ -935,7 +935,7 @@ mod tests {
         editor.project_layout = DockLayout::single(super::super::dock::EditorType::ProjectSettings);
         let target = editor.project_layout.split(1, Axis::Horizontal).unwrap();
         let mut memory = super::super::panes::PaneMemory::new(Default::default(), &editor.document);
-        memory.current_source = "unsaved panel draft".into();
+        memory.current_shader = "unsaved panel draft".into();
         editor.project_panes.insert(1, memory);
         let initial_doc = editor.document.clone();
         editor.document.name = "one authored edit".into();
@@ -1002,7 +1002,7 @@ mod tests {
             assert_eq!(editor.history.current_id(), history_id);
             assert_eq!(editor.history.entries().len(), 2);
             assert_eq!(
-                editor.project_panes[&1].current_source,
+                editor.project_panes[&1].current_shader,
                 "unsaved panel draft"
             );
         }

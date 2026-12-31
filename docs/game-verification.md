@@ -9,21 +9,21 @@ requires the actual Vulkan device. From a full source project:
 .\outputs\ModuleEngine.exe --game-check .\game-project.json .\outputs\game-verification
 ```
 
-For an exported runtime package, invoke its `Player.exe` with `--game-check`, the
-package's `project.json`, and an output folder. The package path selects the sealed
-shader artifacts and precompiled Rust workers; verification does not compile them.
-Do not place the output folder inside the sealed package, because additional files
-are evidence rather than shipped game dependencies.
+Standalone Player supports `--verify-package` and `--headless-check` against
+its sealed native package; it does not expose the Editor's `--game-check`.
+The Editor check above uses native registered systems. Player launch requires
+neither Rust/Cargo nor a script compiler. Keep evidence outside the sealed
+package so reports do not become shipped dependencies.
 
 ## What the check proves
 
 1. The same authored scene and 180 deterministic action frames run through actual
    Object and ECS stores. It compares entities, scene snapshots, emitted events
-   and per-system state each tick, including compiled Custom state. Actual Vulkan
+   and per-system state each tick, including the native controller state. Actual Vulkan
    output with imported content must match pixel for pixel.
-2. A native validation failure is placed after all Custom steps. The attempted
-   tick must restore world objects, executor states, owned worker states and
-   renderer controls. Replacing that validator with an accepting implementation
+2. A native validation failure is placed after the native scheduled systems. The attempted
+   tick must restore world objects, executor states, native system state and
+   accepted renderer controls. Replacing that validator with an accepting implementation
    must let the previous game resume.
 3. An unattended player uses movement and attack actions to defeat the original
    20 enemies, enter the real portal and defeat the boss. The test autopilot routes
@@ -43,7 +43,7 @@ filtering, collision blocking, one-hit-per-target melee and fixed timestep input
 
 ## Performance interpretation
 
-Timing covers the `GameHost` call to simulation, Custom workers, audio consumption,
+Timing covers the `GameHost` call to native simulation, audio consumption,
 imported snapshot enrichment, actual Vulkan rendering and GPU readback. It excludes
 v-sync, OS/window presentation and editor HUD painting. `mean_processing_fps` is
 therefore a processing-rate measurement, not a claim about presented frame rate.
@@ -72,3 +72,15 @@ HUD, so they alone do not prove visible health bars or danger overlays. UI inspe
 and a real standalone launch supply that separate evidence. The source project is
 unchanged by verification; the fixtures and reports are written only into the
 specified output directory.
+
+## Native verification route
+
+Inspect `verify.ps1 -Profile native -Plan` and
+`verify.ps1 -Profile native-tools -Plan` before selecting checks. Native runtime,
+Host lifecycle, persistence and build tests replace the retired script-runtime
+checks; `native-tools` exercises native build tooling. Execute heavy/GPU checks
+sequentially through the local queue. Record SHA, source digest, target/features,
+artifact hashes, queue report and full log. Fast PR checks do not accept a stage:
+full Windows/Linux CI must pass on its final version, with an independent review.
+Neither this contract nor historical Custom reports assert those results before
+the current evidence is recorded.

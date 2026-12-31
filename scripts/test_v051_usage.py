@@ -35,42 +35,21 @@ class OperationEvidenceTests(unittest.TestCase):
 
     def test_shader_additions_require_exact_prior_control_key_and_bytes(self):
         key = ".work/shader-cache/v1-" + "a" * 64 + ".spv"
-        check = lambda after, reference: usage.verify_operation_files({}, after, Path("."), 42, 1, 3, set(), reference)["passed"]
+        check = lambda after, reference: usage.verify_operation_files({}, after, reference)["passed"]
         self.assertTrue(check({key: "correct-bytes"}, {key: "correct-bytes"}))
         self.assertFalse(check({key: "one-wrong-byte"}, {key: "correct-bytes"}))
         self.assertFalse(check({key: "correct-bytes"}, {key.replace("v1-a", "v1-b"): "correct-bytes"}))
         self.assertFalse(check({key: "correct-bytes", ".work/unexpected": "extra"}, {key: "correct-bytes"}))
         self.assertFalse(check({key: "correct-bytes"}, {}))
 
-    def test_hex_pid_requires_complete_owned_candidate_and_matching_source(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            directory = ".work/game-scripts/module_engine_worker_abcd_a_deadbeef"
-            candidate = root / directory
-            candidate.mkdir(parents=True)
-            marker = {"owner": "module-engine-script/1", "state": "failed", "completed_unix_nanos": "2000000000"}
-            names = ["build.log", "Cargo.toml", "module-engine-candidate.json", "failure.txt",
-                     "src/user_program.rs", "Cargo.lock", "src/main.rs", "source.rs", "build.rs"]
-            after = {directory + "/" + name: "source-hash" for name in names}
-            check = lambda a=after, pid=0xabcd, sources={"source-hash"}: usage.verify_operation_files({}, a, root, pid, 1, 3, sources)["passed"]
-            self.assertFalse(check())  # Matching name alone is insufficient.
-            (candidate / "module-engine-candidate.json").write_text(json.dumps(marker))
-            self.assertTrue(check())
-            self.assertFalse(check(pid=999999))
-            self.assertFalse(check(sources={"different-source"}))
-            self.assertFalse(check(a={directory + "/source.rs": "source-hash"}))
-            self.assertFalse(check(a={**after, ".user/state.json": "changed"}))
-            marker["owner"] = "foreign"
-            (candidate / "module-engine-candidate.json").write_text(json.dumps(marker))
-            self.assertFalse(check())
-            marker.update(owner="module-engine-script/1", state="building")
-            (candidate / "module-engine-candidate.json").write_text(json.dumps(marker))
-            self.assertFalse(check())
-            marker.update(state="failed", completed_unix_nanos="9000000000")
-            (candidate / "module-engine-candidate.json").write_text(json.dumps(marker))
-            self.assertFalse(check())
-            self.assertFalse(usage.verify_operation_files({"project.json": "a"}, {}, root, 0xabcd, 1, 3, set())["passed"])
-            self.assertFalse(usage.verify_operation_files({"project.json": "a"}, {"project.json": "b"}, root, 0xabcd, 1, 3, set())["passed"])
+    def test_unexpected_compilation_files_and_changed_authored_bytes_are_rejected(self):
+        before = {"project.json": "original"}
+        for extra in ("source.rs", "target/program.exe", ".work/game-scripts/obsolete/build.log"):
+            with self.subTest(path=extra):
+                self.assertFalse(usage.verify_operation_files(before, {**before, extra: "hash"})["passed"])
+        self.assertTrue(usage.verify_operation_files(before, before)["passed"])
+        for after in [{}, {"project.json": "changed"}]:
+            self.assertFalse(usage.verify_operation_files(before, after)["passed"])
 
     def test_detail_requires_current_identity_relationships_rights_frame_and_full_body(self):
         audio = {"provider": {"id": "audio.wav"}, "consumers": [{"record": {"id": "arpg.presentation"}}]}

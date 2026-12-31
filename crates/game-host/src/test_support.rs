@@ -14,17 +14,11 @@ pub(super) fn modules(root: &Path) -> Result<ModuleRegistry, String> {
     module_engine_vulkan::install(&mut modules, root).map_err(|error| error.to_string())?;
     Ok(modules)
 }
-pub(super) fn rust_runtime_registry() -> ScriptRuntimeRegistry {
-    let mut registry = ScriptRuntimeRegistry::default();
-    module_engine_script::install_rust_runtime(&mut registry).unwrap();
-    registry
-}
 
 fn composition(root: &Path) -> Result<CompositionContext, String> {
     let mut systems = SystemRegistry::builtin();
     module_engine_arpg::install(&mut systems)?;
     module_engine_project_puzzle::install(&mut systems)?;
-    module_engine_script::install_rust_system(&mut systems)?;
     CompositionContext::new(modules(root)?, systems)
 }
 
@@ -71,14 +65,13 @@ pub(super) fn approve_fixture(document: &mut GraphDocument) -> Result<(), String
 pub(super) fn new_host(
     document: GraphDocument,
     asset_root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
     kind: WorldKind,
 ) -> Result<GameHost, String> {
     new_host_at(
         document,
         asset_root,
-        compile_root.unwrap_or(asset_root),
-        compile_root,
+        backend_root.unwrap_or(asset_root),
         kind,
     )
 }
@@ -86,7 +79,6 @@ pub(super) fn new_host_at(
     mut document: GraphDocument,
     asset_root: &Path,
     backend_root: &Path,
-    compile_root: Option<&Path>,
     kind: WorldKind,
 ) -> Result<GameHost, String> {
     let composition = composition(backend_root)?;
@@ -120,10 +112,8 @@ pub(super) fn new_host_at(
         HostOptions {
             asset_root: asset_root.to_path_buf(),
             backend_root: Some(backend_root.to_path_buf()),
-            compile_root: compile_root.map(Path::to_path_buf),
             render: RenderMode::Graph,
             services,
-            script_runtimes: rust_runtime_registry(),
             // These compatibility fixtures opt into native endpoint tests only
             // where playback is implemented; Linux exercises the same host
             // without claiming a silent stub is working audio.
@@ -198,20 +188,7 @@ pub(super) fn validate_candidate_controls(
 pub(super) fn graphics_only_change(previous: &GraphDocument, document: &GraphDocument) -> bool {
     super::graphics_only_change(&modules(&workspace_root()).unwrap(), previous, document)
 }
-pub(super) fn game_registry(
-    document: &GraphDocument,
-    root: &Path,
-    slots: &BTreeMap<String, ScriptSlot>,
-    overrides: Arc<Mutex<RenderOverrides>>,
-) -> Result<SystemRegistry, String> {
-    bind_game_registry(
-        Arc::new(Mutex::new(document.clone())),
-        root,
-        &composition(&workspace_root())?,
-        slots,
-        overrides,
-    )
-}
+
 pub(super) fn audio_played(host: &GameHost) -> u64 {
     host.services.diagnostics()[module_engine_host_services::WAV_SERVICE_ID]["played"]
         .as_u64()

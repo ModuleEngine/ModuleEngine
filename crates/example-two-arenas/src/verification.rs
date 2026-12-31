@@ -3,9 +3,8 @@
 //! or removes runtime actors; benchmark runs the supplied shipping document.
 use module_engine_arpg::{ArpgEvent, ArpgInput, GameStateExt, GameStatus};
 use module_engine_core::{
-    ExecutableSystem, GameEntity, GameInput, GameSession, GameState, GraphDocument,
-    RenderOverrides, SystemContext, SystemDescriptor, SystemNode, SystemRegistry, SystemStage,
-    WorldKind,
+    ExecutableSystem, GameEntity, GameInput, GameSession, GameState, GraphDocument, SystemContext,
+    SystemDescriptor, SystemNode, SystemRegistry, SystemStage, WorldKind,
 };
 use module_engine_host::GameHost;
 use serde_json::{Value, json};
@@ -13,7 +12,6 @@ use std::{
     collections::{BTreeMap, VecDeque},
     fs,
     path::Path,
-    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -36,23 +34,23 @@ pub fn run(
     app: &VerificationHost,
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
     folder: &Path,
 ) -> Result<Value, String> {
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let original = document.clone();
     let component_reads = module_engine_arpg::verify_health_component_reads()?;
-    let parity = parity(app, document, root, compile_root, folder)?;
-    let custom_transaction = custom_transaction(app, document, root, compile_root)?;
-    let progression = progression(app, document, root, compile_root, folder)?;
-    let defeat = defeat_fixture(app, document, root, compile_root, folder)?;
-    let performance = performance(app, document, root, compile_root, folder)?;
+    let parity = parity(app, document, root, backend_root, folder)?;
+    let native_transaction = native_transaction(app, document, root, backend_root)?;
+    let progression = progression(app, document, root, backend_root, folder)?;
+    let defeat = defeat_fixture(app, document, root, backend_root, folder)?;
+    let performance = performance(app, document, root, backend_root, folder)?;
     if document != &original {
         return Err("Verification mutated the supplied authored document".into());
     }
-    let report = json!({"functional_checks_passed":true,"component_reads":component_reads,"parity":parity,"custom_transaction":custom_transaction,"progression":progression,"defeat":defeat,"performance":performance,
-        "scope":"Real GameHost simulation, Vulkan rendering, imported content, configured Rust and audio. Presentation/vsync and editor HUD drawing are outside processing timings.",
-        "script_loading":if compile_root.is_some(){"author source compilation"}else{"packaged precompiled workers; no compiler invoked"},
+    let report = json!({"functional_checks_passed":true,"component_reads":component_reads,"parity":parity,"native_transaction":native_transaction,"progression":progression,"defeat":defeat,"performance":performance,
+        "scope":"Real GameHost simulation, Vulkan rendering, imported content, native game rules and audio. Presentation/vsync and editor HUD drawing are outside processing timings.",
+        "execution":"native",
         "authored_document_unchanged":true});
     fs::write(
         folder.join("game-report.json"),
@@ -75,7 +73,7 @@ impl ExecutableSystem for TransactionValidator {
     }
     fn validate_tick(&mut self) -> Result<(), String> {
         if self.reject {
-            Err("Acceptance fixture rejects after Custom".into())
+            Err("Acceptance fixture rejects after native systems".into())
         } else {
             Ok(())
         }
@@ -93,19 +91,13 @@ fn validator(registry: &mut SystemRegistry, reject: bool) -> Result<(), String> 
         move |_| Ok(Box::new(TransactionValidator { reject })),
     )
 }
-fn custom_transaction(
+fn native_transaction(
     app: &VerificationHost,
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
 ) -> Result<Value, String> {
-    let host = (app.build)(document.clone(), root, compile_root, WorldKind::Objects)?;
-    if host.slots.is_empty() {
-        return Ok(
-            json!({"exercised":false,"reason":"Supplied graph contains no Custom system; native rollback is covered by core tests."}),
-        );
-    }
-    let overrides = Arc::new(Mutex::new(RenderOverrides::default()));
+    let host = (app.build)(document.clone(), root, backend_root, WorldKind::Objects)?;
     let mut game = host.session.project().clone();
     let after = game
         .execution
@@ -126,26 +118,7 @@ fn custom_transaction(
             after,
         }],
     });
-    let before_slots = host
-        .slots
-        .iter()
-        .map(|(id, slot)| {
-            Ok((
-                id.clone(),
-                slot.lock()
-                    .map_err(|_| "Script slot poisoned")?
-                    .state()
-                    .map_err(|e| e.to_string())?,
-            ))
-        })
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
-    let mut registry = module_engine_host::bind_game_registry(
-        Arc::new(Mutex::new(document.clone())),
-        &host.root,
-        &(app.composition)(&host.backend_root)?,
-        &host.slots,
-        overrides.clone(),
-    )?;
+    let mut registry = (app.composition)(&host.backend_root)?.systems;
     validator(&mut registry, true)?;
     let mut session = GameSession::new_with_registry(game, WorldKind::Objects, registry)?;
     let before_world = session.world_objects();
@@ -157,35 +130,16 @@ fn custom_transaction(
     if !rejected.contains("Acceptance fixture rejects") {
         return Err(format!("Unexpected transaction test error: {rejected}"));
     }
-    let after_slots = host
-        .slots
-        .iter()
-        .map(|(id, slot)| {
-            Ok((
-                id.clone(),
-                slot.lock()
-                    .map_err(|_| "Script slot poisoned")?
-                    .state()
-                    .map_err(|e| e.to_string())?,
-            ))
-        })
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
     if session.world_objects() != before_world
         || session.system_states() != before_systems
-        || before_slots != after_slots
-        || *overrides.lock().map_err(|_| "Render slot poisoned")? != RenderOverrides::default()
+        || !session.events().is_empty()
     {
         return Err(
-            "A later system rejection leaked world, owned Custom state or render controls".into(),
+            "Late native rejection changed the world, published events or advanced system state"
+                .into(),
         );
     }
-    let mut accepting = module_engine_host::bind_game_registry(
-        Arc::new(Mutex::new(document.clone())),
-        &host.root,
-        &(app.composition)(&host.backend_root)?,
-        &host.slots,
-        overrides.clone(),
-    )?;
+    let mut accepting = (app.composition)(&host.backend_root)?.systems;
     validator(&mut accepting, false)?;
     session.replace_system("verification-validator", &accepting, None, false)?;
     session.step(DT, &GameInput::default())?;
@@ -193,7 +147,8 @@ fn custom_transaction(
         return Err("Last-good game did not resume after rejected tick".into());
     }
     Ok(
-        json!({"exercised":true,"passed":true,"custom_instances":host.slots.keys().collect::<Vec<_>>(),"world_restored":true,"owned_script_state_restored":true,"system_state_restored":true,"render_controls_restored":true,"last_good_resumed":true,"failure_stage":"native validate_tick after every Custom step"}),
+        json!({"exercised":true,"passed":true,"world_restored":true,"system_state_restored":true,
+        "events_discarded":true,"last_good_resumed":true,"failure_stage":"native validate_tick after staged outputs"}),
     )
 }
 
@@ -201,7 +156,7 @@ fn defeat_fixture(
     app: &VerificationHost,
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
     folder: &Path,
 ) -> Result<Value, String> {
     let mut fixture = document.clone();
@@ -214,7 +169,7 @@ fn defeat_fixture(
             }
         }
     }
-    let mut host = (app.build)(fixture, root, compile_root, WorldKind::Objects)?;
+    let mut host = (app.build)(fixture, root, backend_root, WorldKind::Objects)?;
     let enemies = host.session.state().living_enemies();
     let mut death_event = false;
     for _ in 0..360 {
@@ -257,11 +212,11 @@ fn parity(
     app: &VerificationHost,
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
     folder: &Path,
 ) -> Result<Value, String> {
-    let mut objects = (app.build)(document.clone(), root, compile_root, WorldKind::Objects)?;
-    let mut ecs = (app.build)(document.clone(), root, compile_root, WorldKind::Ecs)?;
+    let mut objects = (app.build)(document.clone(), root, backend_root, WorldKind::Objects)?;
+    let mut ecs = (app.build)(document.clone(), root, backend_root, WorldKind::Ecs)?;
     let graph = &document.game.as_ref().ok_or("No game")?.execution;
     let mut event_count = 0;
     let mut raw_state_equal = true;
@@ -294,7 +249,7 @@ fn parity(
             || portable_object_states != portable_ecs_states
         {
             return Err(format!(
-                "Object/ECS gameplay, event or Custom state parity failed at tick {index}"
+                "Object/ECS gameplay, event or system state parity failed at tick {index}"
             ));
         }
         event_count += objects.session.events().len();
@@ -312,7 +267,7 @@ fn parity(
         "raw_state_equal":raw_state_equal,"raw_system_states_equal":raw_system_states_equal,
         "semantic_state_equal":true,"semantic_system_states_equal":true,
         "comparison_scope":"All 180 input frames compare complete world, session control, other module data, typed ARPG frame, events, snapshots and system-owned state. Only documented ARPG incarnation tokens are excluded from semantic equality.",
-        "custom_sources":objects.script_sources.values().collect::<Vec<_>>(),"audio_cues_consumed":objects.services.diagnostics()["audio.wav"]["played"].as_u64().unwrap_or(0),
+        "audio_cues_consumed":objects.services.diagnostics()["audio.wav"]["played"].as_u64().unwrap_or(0),
         "render_size":[960,540],"device":objects.device}),
     )
 }
@@ -321,7 +276,7 @@ fn progression(
     app: &VerificationHost,
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
     folder: &Path,
 ) -> Result<Value, String> {
     let mut fixture = document.clone();
@@ -340,7 +295,7 @@ fn progression(
         serde_json::to_vec_pretty(&fixture).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let mut host = (app.build)(fixture, root, compile_root, WorldKind::Objects)?;
+    let mut host = (app.build)(fixture, root, backend_root, WorldKind::Objects)?;
     (app.write_png)(&folder.join("game-start.png"), &host.render(960, 540)?)?;
     let initial_enemies = host.session.state().living_enemies();
     let initial_scene = host.session.state().scene.clone();
@@ -460,10 +415,10 @@ fn performance(
     app: &VerificationHost,
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    backend_root: Option<&Path>,
     folder: &Path,
 ) -> Result<Value, String> {
-    let mut host = (app.build)(document.clone(), root, compile_root, WorldKind::Objects)?;
+    let mut host = (app.build)(document.clone(), root, backend_root, WorldKind::Objects)?;
     let initial_enemies = host.session.state().living_enemies();
     let input = ArpgInput {
         aim_world: [0., 0., -4.],
@@ -506,7 +461,7 @@ fn performance(
         "simulation_ms":{"median":percentile(&step_ms,0.5),"p95":percentile(&step_ms,0.95)},
         "render_ms":{"median":percentile(&render_ms,0.5),"p95":percentile(&render_ms,0.95)},
         "mean_processing_fps":1000./mean_ms,"budget_ms":budget,"frames_over_budget":total_ms.iter().filter(|v|**v>budget).count(),
-        "target_met":actual_workload&&mean_ms<=budget&&p95<=budget,"custom_sources":host.script_sources.values().collect::<Vec<_>>(),
+        "target_met":actual_workload&&mean_ms<=budget&&p95<=budget,
         "audio_cues_consumed":host.services.diagnostics()["audio.wav"]["played"].as_u64().unwrap_or(0),"frame_samples_ms":total_ms,
         "measurement_scope":"GameHost step + audio consume + imported snapshot enrichment + actual Vulkan render/readback; no vsync, window presentation or editor HUD."}),
     )

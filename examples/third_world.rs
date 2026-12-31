@@ -83,7 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .module = "world.pyramid".into();
 
     // Use a direct Scalar source in this minimal example. Unlike the full editor,
-    // it has no Custom parser; it follows the actual connected scalar node.
+    // it follows the actual connected scalar node.
     document
         .root
         .edges

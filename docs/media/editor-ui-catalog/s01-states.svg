@@ -48,8 +48,9 @@
 <rect x="648" y="740" width="616" height="204" rx="4" fill="#192230" stroke="#91A1B8" stroke-width="1"/>
 <rect x="648" y="740" width="616" height="32" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>
 <text x="660" y="762" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E6EDF5" data-max-width="592">Narrow / short area</text>
-<text x="660" y="800" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">Overflow tabs/secondary commands; retain project identity and a</text>
-<text x="660" y="820" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">primary-area switcher below 800 logical points, clamped to work area.</text>
+<text x="660" y="800" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">The original design places secondary commands and tabs in overflow. Below</text>
+<text x="660" y="820" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">480 points wide or 240 high, it keeps the project identity and an</text>
+<text x="660" y="840" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">active-area switcher within the available work area.</text>
 <text x="660" y="926" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="592">Required design behavior · verify in a future implementation</text>
 <text x="16" y="998" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="1248">State cards document local variants. They do not claim real commands, native behavior or performance.</text>
 </svg>

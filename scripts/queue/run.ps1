@@ -168,7 +168,8 @@ try {
                 default { throw "Unexpected tool '$($step[0])' in registry." }
             }
             $stepArgs = @($step | Select-Object -Skip 1 | ForEach-Object {
-                $_.Replace('{artifacts}', $artifacts).Replace('{tools}', $PSScriptRoot)
+                if ($_ -ceq '{python}') { $runtime.python }
+                else { $_.Replace('{artifacts}', $artifacts).Replace('{tools}', $PSScriptRoot) }
             })
             $report.executed_commands += ,(@($exe) + $stepArgs)
             Add-Content -LiteralPath $log ("Running " + (($report.executed_commands[-1]) | ConvertTo-Json -Compress))

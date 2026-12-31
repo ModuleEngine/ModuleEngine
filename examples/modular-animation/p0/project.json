@@ -1,6 +1,5 @@
 {
   "asset_manifest": null,
-  "custom_sources": {},
   "engine": {
     "enabled_modules": [],
     "exposure": {
@@ -116,14 +115,14 @@
         "version": "1"
       }
     },
-    "lock_fingerprint": "8d8e140dfd3c573517ac2255ec45d7bf1d84870c97d6aeaa4ec01fd61667cc69",
+    "lock_fingerprint": "c75164912b228676f0e3149e146659e02976353e2b1f812a8e097370cafd25b2",
     "profile": {
-      "fingerprint": "11aec989fe1c2084c971d05deae2dce7be5ee15259846fd685310d63ffc5ff3f",
+      "fingerprint": "1f00c5437e24fcddc66e3b9dbe30d9a0182335f81b058fec6a292686dfba0705",
       "id": "module-engine.neutral",
       "version": "1"
     },
     "sdk": {
-      "data_api_fingerprint": "module-engine-data-api/v4",
+      "data_api_fingerprint": "module-engine-data-api/v5",
       "version": "0.4.0"
     },
     "system_state_schemas": {}
@@ -132,8 +131,6 @@
     "blueprint": {
       "available_modules": [
         "clock.time",
-        "custom.rust",
-        "custom.rust.update",
         "example.spin",
         "game.motion",
         "gpu.auto_exposure",
@@ -161,7 +158,6 @@
         "world.ecs",
         "world.objects"
       ],
-      "custom_sources": {},
       "default_execution": {
         "resources": [],
         "stages": []
@@ -450,7 +446,7 @@
       "shader_sources": {}
     },
     "identity": {
-      "fingerprint": "11aec989fe1c2084c971d05deae2dce7be5ee15259846fd685310d63ffc5ff3f",
+      "fingerprint": "1f00c5437e24fcddc66e3b9dbe30d9a0182335f81b058fec6a292686dfba0705",
       "id": "module-engine.neutral",
       "version": "1"
     }
@@ -472,8 +468,6 @@
   },
   "module_versions": {
     "clock.time": "0.4.0",
-    "custom.rust": "0.4.0",
-    "custom.rust.update": "0.4.0",
     "example.spin": "0.4.0",
     "game.motion": "0.4.0",
     "gpu.auto_exposure": "0.4.0",

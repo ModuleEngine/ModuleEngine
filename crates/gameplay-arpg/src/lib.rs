@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod components;
 mod events;
+mod feedback;
 pub mod manifest;
 mod presentation;
 mod project;
@@ -45,6 +46,7 @@ impl ProjectExt for GameProject {
 pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     register_arpg_component_schemas(registry.components_mut())?;
     systems::register_arpg_systems(registry);
+    feedback::install(registry)?;
     install_project_contracts(registry)?;
     registry.register_game_contribution(host_contribution())?;
     registry.register_tick_data_with_validation(
@@ -96,6 +98,11 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
             manifest::PORTALS.module,
             "ARPG scene transitions",
             "Apply the game's portal conditions and carry selected actors into another scene.",
+        ),
+        (
+            manifest::FEEDBACK.module,
+            "ARPG interaction feedback",
+            "Count hits and give the configured object a color and sound event on interaction.",
         ),
         (
             manifest::AUDIO.module,

@@ -2,9 +2,7 @@
 
 [Русский](ru/rust-prototype-p2.md) | [Documentation](README.md)
 
-This isolated prototype is not Editor, Player or a replacement Custom runtime.
-It changes no production permissions, budgets, protocol or game. Real G1 and ARPG
-routes require their own functional reference before any architecture inference.
+This separate experiment uses synthetic rules compiled into a Rust executable. Editor and Player do not depend on it. Use actual native G1 and ARPG runs to assess game behavior.
 
 `scripts/rust_prototypes/p2` is a separate Rust workspace. All variants link the
 same `Scenario` implementation and two genuinely distinct source modules. The
@@ -29,16 +27,11 @@ All script processes stage drafts between `begin` and `commit`/`abort`. Native
 ticks operate on a candidate world. Late rejection leaves the committed world,
 states and published effects unchanged. Child exit, invalid sequence, foreign
 instance and a real delayed reply are negative controls. Pipe writes and replies
-share a 150 ms **prototype call** deadline; this is neither a frame target nor a
-change to the production worker policy. The prototype transport's diagnostic
-64 MiB bound is distinct from the historical production 1 MiB packet bound.
-Crossing the latter is reported as input applicability evidence, not silently
-made compatible with the old worker.
+share a 150 ms **prototype call** deadline. The diagnostic transport allows 64 MiB and reports the historical 1 MiB boundary separately. Neither limit is a game frame budget.
 
 That deadline ends one RPC, including its query responses and decoding. A group
 transaction uses multiple `begin`, `step` and `commit` calls; its total duration
-is measured separately and is not constrained to 150 ms. The production Custom
-execution contract is unchanged. A late `Result` rejection before commit is
+is measured separately. The 150 ms limit applies to individual calls. A late `Result` rejection before commit is
 tested as rollback. A crash during partial distributed commit is a failed case,
 not a demonstrated recovery mechanism; this prototype supplies no durable
 two-phase commit or reconstruction of crashed worker objects.

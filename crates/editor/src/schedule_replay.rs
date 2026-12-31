@@ -56,7 +56,7 @@ fn input_tape() -> Vec<Segment> {
     segments
 }
 
-fn host(root: &Path, document: GraphDocument, features: &[&str], custom: bool) -> GameHost {
+fn host(root: &Path, document: GraphDocument, features: &[&str]) -> GameHost {
     let composition = module_engine_player::composition_for_features(
         root,
         &features.iter().map(|&feature| feature.into()).collect(),
@@ -79,10 +79,8 @@ fn host(root: &Path, document: GraphDocument, features: &[&str], custom: bool) -
         HostOptions {
             asset_root: root.into(),
             backend_root: Some(root.into()),
-            compile_root: custom.then(|| root.into()),
             render: RenderMode::Headless { world_node },
             services: Default::default(),
-            script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
             services_enabled: false,
         },
         None,
@@ -157,12 +155,11 @@ fn r62_gameplay_collision_parity() {
     let g1_features = crate::game_package::selected_features(&g1_player, &root).unwrap();
     assert!(!g1_features.contains("rapier-physics"));
     let g1_features: Vec<_> = g1_features.iter().map(String::as_str).collect();
-    let mut g1 = host(&root, g1_player.clone(), &g1_features, false);
+    let mut g1 = host(&root, g1_player.clone(), &g1_features);
     let mut g1_installed = host(
         &root,
         g1_player,
         &[g1_features.as_slice(), &["rapier-physics"]].concat(),
-        false,
     );
     let mut segments = input_tape();
     segments.pop();
@@ -173,7 +170,6 @@ fn r62_gameplay_collision_parity() {
     assert_eq!(g1_log, g1_installed_log);
 
     let mut candidate = crate::game_templates::demo_document();
-    candidate.custom_sources.clear();
     let game = candidate.game.as_mut().unwrap();
     assert_eq!(
         game.execution.stages.pop().unwrap().nodes[0].id,
@@ -203,7 +199,7 @@ fn r62_gameplay_collision_parity() {
         let features = crate::game_package::selected_features(&prepared, &root).unwrap();
         assert_eq!(features.contains("rapier-physics"), physics);
         let features: Vec<_> = features.iter().map(String::as_str).collect();
-        host(&root, prepared, &features, false)
+        host(&root, prepared, &features)
     };
     let mut legacy = make_host(reference.clone(), false);
     let mut rapier = make_host(candidate.clone(), true);
@@ -331,15 +327,19 @@ fn r62_gameplay_collision_parity() {
 }
 
 #[test]
-#[ignore = "explicit R1.5 replay with the checked-in ARPG project's compiled Custom worker"]
 fn r15_schedule_event_replay() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
-    let output = std::env::var_os("MODULE_ENGINE_R15_RUN").expect("Set MODULE_ENGINE_R15_RUN");
-    let output = Path::new(&output);
-    fs::create_dir(output).unwrap();
+    let fixture =
+        module_engine_jobs::TestArtifactGuard::new(&root.join("work/native-replay"), "r15-native")
+            .unwrap();
+    let supplied = std::env::var_os("MODULE_ENGINE_R15_RUN").map(std::path::PathBuf::from);
+    let output = supplied.as_deref().unwrap_or(fixture.path());
+    if supplied.is_some() {
+        fs::create_dir(output).unwrap();
+    }
     let tape = std::env::var_os("MODULE_ENGINE_R15_INPUT").map_or_else(
         || serde_json::to_vec(&input_tape()).unwrap(),
         |path| fs::read(path).unwrap(),
@@ -351,7 +351,6 @@ fn r15_schedule_event_replay() {
         &root,
         crate::game_templates::g1_document(),
         &["g1", "ui", "vulkan", "audio", "persistence"],
-        false,
     );
     replay_g1(&mut g1, &segments[..segments.len() - 1], &mut log);
     let source = fs::read(root.join("game-project.json")).unwrap();
@@ -365,7 +364,6 @@ fn r15_schedule_event_replay() {
         &root,
         migrated.document,
         &["arpg", "ui", "vulkan", "audio", "persistence"],
-        true,
     );
     assert_eq!(arpg.session.state().scene, "arena");
     let combat = segments.last().unwrap();

@@ -36,8 +36,7 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
     let original_hash = hash_file(&source)?;
     let original = project::read(&source)?;
     let distribution = distribution::detect(&source, &original, None)?;
-    let compiler = distribution.compile_root()?;
-    let backend = &distribution.package_root;
+    let backend = &distribution.native_root()?;
     let fixtures = fixtures.canonicalize().map_err(|e| e.to_string())?;
     let source_hashes = verify_originals(&fixtures)?;
     fs::create_dir(output).map_err(|e| format!("Material evidence directory: {e}"))?;
@@ -162,11 +161,11 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
             },
         )?;
         let document = project::read(&created.path)?;
-        let (preview_root, preview_compiler, world) = editor.game_context()?;
+        let (preview_root, preview_native_root, world) = editor.game_context()?;
         editor.game_workbench.ensure_preview(
             &editor.document,
             &preview_root,
-            preview_compiler.as_deref(),
+            preview_native_root.as_deref(),
             world,
         )?;
         let authored = editor
@@ -226,9 +225,8 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
                 "file":evidence.file_name(),"sha256":hash_file(&evidence)?,"work":work}));
         }
         drop(gpu);
-        let mut evidence = capture_authored_player(
-            authored, &document, root, backend, &compiler, &output, label,
-        )?;
+        let mut evidence =
+            capture_authored_player(authored, &document, root, backend, &output, label)?;
         evidence["roughness"] = json!(roughness);
         evidence["graphs"] = json!(graph_evidence);
         evidence["draft_sphere"] = json!({"sha256":sphere_hash,"adapter":sphere_adapter,"width":sphere.width,"height":sphere.height});
@@ -261,8 +259,7 @@ pub fn run_applied(source: &Path, baseline: &Path, output: &Path) -> Result<Valu
     let source_hash = hash_file(&source)?;
     let document = project::read(&source)?;
     let distribution = distribution::detect(&source, &document, None)?;
-    let compiler = distribution.compile_root()?;
-    let backend = distribution.package_root.clone();
+    let backend = distribution.native_root()?;
     let manifest = AssetManifest::from_value(&document.asset_manifest)?;
     let path = "assets/Helmet surface.material";
     let material = manifest
@@ -292,11 +289,11 @@ pub fn run_applied(source: &Path, baseline: &Path, output: &Path) -> Result<Valu
         distribution,
         Some(personal),
     );
-    let (preview_root, preview_compiler, world) = editor.game_context()?;
+    let (preview_root, preview_native_root, world) = editor.game_context()?;
     editor.game_workbench.ensure_preview(
         &editor.document,
         &preview_root,
-        preview_compiler.as_deref(),
+        preview_native_root.as_deref(),
         world,
     )?;
     let authored = editor
@@ -316,9 +313,8 @@ pub fn run_applied(source: &Path, baseline: &Path, output: &Path) -> Result<Valu
     {
         return Err("Roughness saved through Details did not reach DamagedHelmet in Game".into());
     }
-    let mut report = capture_authored_player(
-        authored, &document, root, &backend, &compiler, output, "applied",
-    )?;
+    let mut report =
+        capture_authored_player(authored, &document, root, &backend, output, "applied")?;
     let baseline_hash = hash_file(baseline)?;
     if report["author_png_sha256"] == baseline_hash || hash_file(&source)? != source_hash {
         return Err(
@@ -342,7 +338,6 @@ fn capture_authored_player(
     document: &module_engine_core::GraphDocument,
     root: &Path,
     backend: &Path,
-    compiler: &Path,
     output: &Path,
     label: &str,
 ) -> Result<Value, String> {
@@ -365,7 +360,6 @@ fn capture_authored_player(
         document,
         root,
         backend,
-        compiler,
         &output.join(format!("{label}-player")),
     )?;
     let player_output = output.join(format!("{label}-player-evidence"));
@@ -443,10 +437,10 @@ fn edit_light_in_retained_preview(editor: &mut Editor, output: &Path) -> Result<
         .objects
         .push(key);
     editor.commit_scene_document(candidate, "Add point light")?;
-    let (root, compiler, world) = editor.game_context()?;
+    let (root, native_root, world) = editor.game_context()?;
     editor
         .game_workbench
-        .ensure_preview(&editor.document, &root, compiler.as_deref(), world)?;
+        .ensure_preview(&editor.document, &root, native_root.as_deref(), world)?;
 
     let mut captures = Vec::new();
     for (label, intensity) in [("before", 1.), ("after", 35.)] {

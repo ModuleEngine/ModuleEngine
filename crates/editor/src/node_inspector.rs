@@ -78,10 +78,6 @@ impl Editor {
             if node.subgraph.is_some() && ui.button("Open graph").clicked() {
                 self.engine_actions(vec![CanvasAction::Open(node.id.clone())]);
             }
-            if self.registry.script_mode(&node.module).is_some() && ui.button("Edit Rust").clicked()
-            {
-                self.engine_actions(vec![CanvasAction::Open(node.id.clone())]);
-            }
             if ui
                 .add_enabled(
                     author && !self.node_drafts.has_pending(),

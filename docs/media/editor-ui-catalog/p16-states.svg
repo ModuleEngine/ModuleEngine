@@ -19,8 +19,8 @@
 <rect x="16" y="300" width="616" height="204" rx="4" fill="#192230" stroke="#91A1B8" stroke-width="1"/>
 <rect x="16" y="300" width="616" height="32" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>
 <text x="28" y="322" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E6EDF5" data-max-width="592">Busy / preparing</text>
-<text x="28" y="360" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">Render/Custom preparation is indeterminate unless real progress exists;</text>
-<text x="28" y="380" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">keep operation ownership and last-good state visible.</text>
+<text x="28" y="360" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">Renderer/native GameHost preparation is indeterminate unless real</text>
+<text x="28" y="380" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">progress exists; keep operation ownership and last-good state visible.</text>
 <text x="28" y="486" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="592">Required design behavior · verify in a future implementation</text>
 <rect x="648" y="300" width="616" height="204" rx="4" fill="#192230" stroke="#91A1B8" stroke-width="1"/>
 <rect x="648" y="300" width="616" height="32" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>

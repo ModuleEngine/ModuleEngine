@@ -18,7 +18,7 @@ Four review defects and recompilation of unchanged Rust Custom after Stop are fi
 - Player and Team compute one working graph before selecting features and sources. An unconnected alternative Vulkan renderer does not add Vulkan to a software-only package.
 - Game, Scene and live Rust application use a shared bounded store of immutable programs. Stop releases the game host; the next launch creates a separate worker with initial state, using verified ready code. Users need to enable no new setting.
 
-Reuse does not mean skipping input checks: changes to source, SDK, dependencies, compiler context or build products are checked. An unsupported context is safely compiled separately. A cold build, new context or corrupt cache can still require compilation. Limits and miss reasons are described in [custom-program-store.md](../custom-program-store.md).
+Reuse does not mean skipping input checks: changes to source, SDK, dependencies, compiler context or build products are checked. An unsupported context is safely compiled separately. A cold build, new context or corrupt cache can still require compilation. Limits and miss reasons are described in [custom-program-store.md](https://github.com/ModuleEngine/ModuleEngine/blob/6fee91cbedd31c6d5246a7831f1122aed7d4c484/docs/custom-program-store.md).
 
 <a id="финальная-приёмка-implementation-checkpoint"></a>
 

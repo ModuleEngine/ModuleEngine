@@ -34,7 +34,7 @@ queue child Focus while LMB remains held. A Computer Use drag endpoint outside
 the source screenshot may be rejected by the tool; distinguish that limit from
 the application's docking result.
 
-A fixed-delay native screenshot may show only Preparing while Custom compiles.
+A fixed-delay native screenshot may show only Preparing during host startup.
 Use the explicit readiness-aware capture mode with its existing deadline, and
 verify actual displayed frame dimensions/readiness. A successful process exit
 or a screenshot of preparation is not a completed Scene image check.
@@ -48,16 +48,18 @@ move only the disposable fixture to `work/`; do not redirect production user dat
 or weaken its publication guarantees. A passing workspace fixture does not prove
 that an arbitrary user-selected destination is writable.
 
-Early parallel Custom setup can encounter `Access is denied` even inside an
+Parallel native preparation can encounter `Access is denied` even inside an
 owned workspace under Windows AppContainer. Before changing synchronization,
 record the exact IO operation/path and compare a small std-only concurrent
 `create_dir_all`/`canonicalize` probe in fresh owned directories. When authorized,
 compare the same executable outside the container; retain its SHA, invocation,
 permission mode and both logs. A failure without engine code establishes an
-environment-associated failure, not the original compiler's exact syscall.
+environment-associated failure. The original syscall still needs evidence.
 Do not add production retries/serialization or weaken ownership checks to hide
 it. Run affected native checks in an authorized normal environment and record
-the distinction; an outside pass does not certify sandbox behavior.
+the distinction. An outside pass does not certify sandbox behavior.
+
+For a changed source digest after a game test, compare the initial and final path lists before blaming the build. Running G1 against the example directory can create a profile lock before the first move. Use an isolated project copy and profile, verify the original inputs after exit and retain the first failure. Never exclude the changed path from verification.
 
 When UI callbacks are fast but distinct game frames are slow, compare callback,
 producer-completion and UI-observed frame intervals, then inspect presentation

@@ -131,7 +131,7 @@ pub type HostServiceRequests = fn(&GameProject) -> Result<Vec<HostServiceRequest
 pub const AUDIO_CUE_EXTENSIONS: [&str; 4] = ["wav", "ogg", "mp3", "flac"];
 
 /// Application-owned presentation context; it is not part of authored data,
-/// gameplay input or the Custom wire protocol. Games may display service errors
+/// gameplay input or the game protocol. Games may display service errors
 /// without acquiring filesystem/native service access.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GameUiStatus {
@@ -181,7 +181,6 @@ pub struct GameContribution {
     pub initial_camera: fn(&GameProject) -> Camera,
     pub follow_target: fn(&GameState) -> Option<[f32; 3]>,
     pub decorate_snapshot: fn(&mut SceneSnapshot, &GameState),
-    pub script_input: fn(&GameInput) -> Value,
     pub validate_event: GameEventValidator,
     /// Check the complete staged world/module state after all authored systems
     /// and before events or external transaction publication.

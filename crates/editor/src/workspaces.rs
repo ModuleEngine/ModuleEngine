@@ -589,8 +589,8 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(document: &GraphDocument) -> module_engine_script::TestArtifactGuard {
-        let guard = module_engine_script::TestArtifactGuard::new(
+    fn fixture(document: &GraphDocument) -> module_engine_jobs::TestArtifactGuard {
+        let guard = module_engine_jobs::TestArtifactGuard::new(
             &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.work/test-temp"),
             "named-workspaces",
         )
@@ -612,7 +612,7 @@ mod tests {
             .engine_layout
             .split(1, dock::Axis::Horizontal)
             .unwrap();
-        editor.engine_layout.choose(added, EditorType::RustCustom);
+        editor.engine_layout.choose(added, EditorType::Hlsl);
         let customized = editor.engine_layout.clone();
         editor.save_personal_layouts();
         assert!(!editor.personal_dirty, "{}", editor.status);

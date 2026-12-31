@@ -32,20 +32,6 @@ pub enum Site {
     RapierBodyTypedRead,
     RapierColliderTypedRead,
     TypedProjectionDecode,
-    CustomActor,
-    CustomHealth,
-    CustomAi,
-    CustomMelee,
-    CustomObstacle,
-    CustomPortal,
-    CustomBoss,
-    CustomPlayer,
-    CustomPersistent,
-    CustomBody,
-    CustomCollider,
-    CustomJoint,
-    CustomMesh,
-    CustomOther,
     SchemaEntitySnapshot,
     SchemaValidation,
     AnimationMeshPath,
@@ -86,35 +72,6 @@ pub fn arpg_component<T>(
             _ => return operation(),
         };
         enabled::sample_result(site, operation, |result| !matches!(result, Ok(None)))
-    }
-    #[cfg(not(feature = "mf-hot-path-probe"))]
-    {
-        let _ = name;
-        operation()
-    }
-}
-
-#[inline]
-pub fn custom_component<T>(name: &str, operation: impl FnOnce() -> T) -> T {
-    #[cfg(feature = "mf-hot-path-probe")]
-    {
-        let site = match name {
-            "actor" => Site::CustomActor,
-            "health" => Site::CustomHealth,
-            "ai" => Site::CustomAi,
-            "melee" => Site::CustomMelee,
-            "obstacle" => Site::CustomObstacle,
-            "portal" => Site::CustomPortal,
-            "boss" => Site::CustomBoss,
-            "player" => Site::CustomPlayer,
-            "persistent" => Site::CustomPersistent,
-            "physics.rigid_body" => Site::CustomBody,
-            "physics.collider" => Site::CustomCollider,
-            "physics.joint" => Site::CustomJoint,
-            "mesh" => Site::CustomMesh,
-            _ => Site::CustomOther,
-        };
-        sample(site, operation)
     }
     #[cfg(not(feature = "mf-hot-path-probe"))]
     {

@@ -31,7 +31,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 | Дистрибутив | Назначение |
 | --- | --- |
 | Full | Меняйте архитектуру и исходники Engine при полном совместимом манифесте исходников. Редактируйте данные Project. |
-| Team | Редактируйте открытые настройки Project, сцены и разрешённый игровой Rust в рамках замороженного Engine. Для незнакомого проекта Team компиляция ждёт [разрешения для проекта](docs/ru/distribution.md#team-custom-rust-permission). |
+| Team | Редактируйте открытые настройки Project, сцены и параметры установленных систем в рамках зафиксированного Engine. Выбирайте подходящий готовый вариант Player. |
 | Player | Запускайте упакованную игру с готовой логикой и шейдерами. |
 
 <a id="editor-areas"></a>
@@ -50,7 +50,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 .\ModuleEngine.exe --export-game projects/first-game/project.json player-build
 ~~~
 
-Выполняйте эти команды в каталоге пакета Editor с JSON проекта или подставьте пути к своему EXE и проекту. Для экспорта Player выберите новый или пустой каталог. Готовый Player открывает `player.json` и использует собранные Rust-воркеры и SPIR-V. Для экспорта редакторов Full и Team нужны совместимые исходники Full. См. [дистрибутивы](docs/ru/distribution.md) и [экспорт Player](docs/ru/player.md).
+Выполняйте эти команды в каталоге пакета Editor с JSON проекта или подставьте пути к своему EXE и проекту. Для экспорта Player выберите новый или пустой каталог. Готовый Player открывает `player.json` и использует [нативные правила игры](docs/ru/native-game.md) и SPIR-V. Для экспорта редакторов Full и Team нужны совместимые исходники Full. См. [дистрибутивы](docs/ru/distribution.md) и [экспорт Player](docs/ru/player.md).
 
 <a id="verification"></a>
 

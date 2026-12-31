@@ -1,12 +1,10 @@
-use super::{
-    Buffer, Image, OwnedShaderModule, VulkanError, VulkanRenderer, compile_hlsl_at, resident,
-    transition,
-};
+use super::{Buffer, Image, OwnedShaderModule, VulkanError, VulkanRenderer, resident, transition};
+use crate::compiler::Shaders;
 use crate::shader_library::{
     CLASSIFY, COMPACT, OCCLUSION, REDUCE_DEPTH, REDUCE_MIP, SCAN, SEED_DEPTH, Shader,
 };
 use ash::vk;
-use std::{ffi::CString, path::Path, sync::Arc};
+use std::{ffi::CString, sync::Arc};
 
 const GROUP: u32 = 128;
 const COUNT_BYTES: u64 = 12;
@@ -90,15 +88,11 @@ impl Layout {
 
     pub(super) fn compute(
         &mut self,
-        root: &Path,
-        Shader {
-            source,
-            entry,
-            profile,
-        }: Shader<'_>,
+        root: &Shaders,
+        shader: Shader<'_>,
     ) -> Result<vk::Pipeline, VulkanError> {
-        let artifact = compile_hlsl_at(root, source, entry, profile)?;
-        self.compute_artifact(entry, &artifact.words)
+        let artifact = root.fixed(shader)?;
+        self.compute_artifact(shader.entry, &artifact.words)
     }
 
     pub(super) fn compute_artifact(
@@ -136,7 +130,7 @@ impl Layout {
         self.keep_pipeline(result)
     }
 
-    fn depth(&mut self, root: &Path) -> Result<vk::Pipeline, VulkanError> {
+    fn depth(&mut self, root: &Shaders) -> Result<vk::Pipeline, VulkanError> {
         let (module, name) = shader_module(&self.device, root, SEED_DEPTH)?;
         let stages = [vk::PipelineShaderStageCreateInfo::default()
             .stage(VERTEX)
@@ -219,14 +213,11 @@ impl Drop for Layout {
 
 fn shader_module<'a>(
     device: &'a ash::Device,
-    root: &Path,
-    Shader {
-        source,
-        entry,
-        profile,
-    }: Shader<'_>,
+    root: &Shaders,
+    shader: Shader<'_>,
 ) -> Result<(OwnedShaderModule<'a>, CString), VulkanError> {
-    let artifact = compile_hlsl_at(root, source, entry, profile)?;
+    let entry = shader.entry;
+    let artifact = root.fixed(shader)?;
     // SAFETY: DXC produced SPIR-V for the selected shader and target. The
     // creation info borrows the words for the duration of this call only.
     let module = unsafe {
@@ -263,7 +254,7 @@ struct HiZPipelines {
 impl Pipelines {
     pub(super) fn new(renderer: &VulkanRenderer) -> Result<Self, VulkanError> {
         let device = &renderer.device;
-        let root = &renderer.resource_root;
+        let root = &renderer.shaders;
         let storage = [0, 1, 2, 3, 4, 5].map(|binding| (binding, STORAGE));
         let mut layout = Layout::new(device, &storage, COMPUTE, 112)?;
         let classify = layout.compute(root, CLASSIFY)?;

@@ -168,7 +168,7 @@ fn hosted_workflow(
         label,
         &module_engine_editor_composition::puzzle::verification::Environment {
             build: |document, root, backend, kind| {
-                crate::game_host::new_at(document, root, backend, None, kind)
+                crate::game_host::new_at(document, root, backend, kind)
             },
             write_png: crate::write_png,
         },

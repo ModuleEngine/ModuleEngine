@@ -65,14 +65,14 @@ def prepare(out):
     for binding in document['game']['scene_assets'].values():refs(read(full/binding['path']))
     for relative in set(references):
         target=(full/relative).resolve();require(target.is_relative_to(full),'Resource escapes fixture')
-        require(target.is_file(),'Missing copied model/audio/script resource '+relative)
+        require(target.is_file(),'Missing copied model/audio resource '+relative)
         require(sha(target)==sha(original_full/relative),'Resource differs '+relative)
     for relative,expected in read(full/'.module-engine-package.json')['files'].items():require(sha(full/relative)==expected,'Full source pin after copied resources '+relative)
     team=work/'team';shutil.copytree(original_team,team)
     marker=read(team/'.module-engine-package.json');require(marker['profile']=='team','Actual Team required')
-    for field in ('sdk_files','backend_files'):
+    for field in ('backend_files',):
         for name,expected in marker[field].items():require(sha(team/name)==expected,'Team pin '+name)
-    proof=dict(input_config_sha256=sha(config_path),input_project_sha256=sha(original_project),copied_resources=assets,resolved_asset_references=sorted(set(references)),inline_script_hashes={name:hashlib.sha256(code.encode()).hexdigest() for name,code in document["custom_sources"].items()},source=commit,work=str(work),editor=str(editor),editor_sha256=sha(editor),full=str(full),team=str(team),team_manifest_sha256=sha(team/'.module-engine-package.json'),team_packaged_editor_sha256=sha(team/'ModuleEngine.exe'),full_project=str(project),team_project=str(team/'project.json'),env={k:env[k] for k in ('CARGO_TARGET_DIR','CARGO_INCREMENTAL','CARGO_PROFILE_RELEASE_DEBUG','TEMP','TMP','MODULE_ENGINE_DIAGNOSTIC_USER_ROOT','MODULE_ENGINE_DXC')},scope='New diagnostic Full Editor opens a genuine copied Team project; packaged Team EXE remains unchanged and is not executed',free_before=free)
+    proof=dict(input_config_sha256=sha(config_path),input_project_sha256=sha(original_project),copied_resources=assets,resolved_asset_references=sorted(set(references)),source=commit,work=str(work),editor=str(editor),editor_sha256=sha(editor),full=str(full),team=str(team),team_manifest_sha256=sha(team/'.module-engine-package.json'),team_packaged_editor_sha256=sha(team/'ModuleEngine.exe'),full_project=str(project),team_project=str(team/'project.json'),env={k:env[k] for k in ('CARGO_TARGET_DIR','CARGO_INCREMENTAL','CARGO_PROFILE_RELEASE_DEBUG','TEMP','TMP','MODULE_ENGINE_DIAGNOSTIC_USER_ROOT','MODULE_ENGINE_DXC')},scope='New diagnostic Full Editor opens a genuine copied Team project; packaged Team EXE remains unchanged and is not executed',free_before=free)
     write(out/'prepared.json',proof)
 
 def windows(out):

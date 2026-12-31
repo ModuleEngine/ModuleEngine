@@ -17,7 +17,7 @@ import zlib
 import review_snapshot
 import verify
 
-VIEWS = ("detached-scene", "detached", "overview", "render", "shader", "history", "engine", "settings", "game", "scene", "hierarchy", "scene-files", "assets", "systems", "custom")
+VIEWS = ("detached-scene", "detached", "overview", "render", "shader", "history", "engine", "settings", "game", "scene", "hierarchy", "scene-files", "assets", "systems")
 MENUS = ("File", "Edit", "Tools", "Windows")
 WORKFLOW_FLAGS = ("new_templates_preserve_engine", "copy_retains_author_document", "unassigned_asset_copied",
                   "windows_reuses_current_workspace", "exported_player_pixels_equal", "original_project_unchanged")

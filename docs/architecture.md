@@ -7,7 +7,7 @@
 
 The [approved 1.0 target](decisions.md#native-sdk-10) records the future external-game/SDK boundaries separately from the implemented architecture below. Delivery status and owner acceptance belong to the [single roadmap](product-roadmap.md#transition-10).
 
-The project stores its architecture, authored scenes, and source code in editable JSON. `ModuleRegistry` describes root world/render modules; `SystemRegistry` installs executable gameplay subsystems. Neutral snapshots and scene updates separate world storage from rendering. Owned commands and state separate Rust Custom from specific storage implementations and Vulkan.
+The project stores its architecture, authored scenes, shader text and data in editable JSON. `ModuleRegistry` describes root world/render modules; `SystemRegistry` installs native executable gameplay subsystems. A [standalone Cargo game](native-game.md) owns its Rust code. Neutral snapshots, owned commands and scene updates separate storage from rendering; there is no source-backed Rust node or per-node process.
 
 [Modularity today](modularity.md) describes the available installation and replacement routes.
 
@@ -29,11 +29,9 @@ to existing tools.
 | module-engine-core | GraphDocument, registries, Object/ECS, WorldObject/commands, SceneSnapshot/Material, authored scenes and prefabs, SystemExecutor, and GameSession. Does not depend on Vulkan, UI, image import, or rustc. |
 | module-engine-content | glTF/GLB geometry, skins and clips, PNG/JPEG, decoded cache, materials, and asset dependencies of the selected project. |
 | module-engine-vulkan | Raster/compute GPU graph, resource contracts, HLSL/DXC and SPIR-V validation, actual textured Forward/Deferred passes. |
-| module-engine-custom | Partial visual representations of Rust, source-span edits, and preservation of opaque text. |
-| module-engine-script | Rust worker compilation, persistent process, bounded JSON-lines IPC, and explicitly declared state with validate/commit/reject. |
 | module-engine-project | Document history, checkpoints, diff/merge, migration, asset manifests, and dependency export. |
 | module-engine-game-kit | Independently selected pure grid, history, campaign and action features. No Core, window, renderer or game dependency; consumers own their rules and payload validation. |
-| module-engine-host | Shared GameHost/GameWorker, content, Custom, renderer and explicitly requested services; independent of Editor and game packages. |
+| module-engine-host | Shared GameHost/GameWorker, content, renderer and explicitly requested services; independent of Editor and game packages. |
 | module-engine-host-services | Optional owned audio and versioned persistence services. The application chooses the writable state root; games own opaque save payloads. |
 | module-engine-player | Separate feature-selected native game application, UI contribution dispatch and composition-root native package metadata. No production dependency on Editor. |
 | module-engine-editor | Native egui/eframe UI, scene/execution editor and Full/Team policy; uses shared Host and Player presentation contracts. Registered immutable tools propose validated authored edits. |
@@ -81,13 +79,13 @@ Editor opens projects with a `game` section containing scenes and the system sch
 
 Internal blueprints and decoder fixtures may contain only a graph. `Runtime` supports Engine graph previews, reference checks and object tools. The preview runs no simulation of its own. Scalar and graph command checks are available in verification builds.
 
-Core selects the connected viewport, renderer, scene source and supported script
+Core selects the connected viewport, renderer, scene source and native scalar
 node shapes through roles on installed module descriptors. Registered roles also
 decide whether a connected renderer needs the extended render component schemas.
 Saved graphs and exact locks still identify their modules by stable IDs and versions.
 Module roles are installation metadata and do not enter serialized locks.
 
-The game path uses `GraphDocument.game`: GameProject, scenes/prefabs, and ExecutionGraph. `SystemRegistry` registers a descriptor together with an `ExecutableSystem` factory. `SystemExecutor` creates instances and executes saved stages/nodes in the specified order. Resource types, required ports, `requires`, and `after` are validated before execution; the executor does not gain a branch for each new module name. `GameSession` owns the Play copy, a fixed 1/60 clock, and the canonical `GameState.world: EcsWorld`. The ECS path has no second provider; Object and explicitly connected third-party providers serve as compatible projections. `module-engine-host` connects the session, content, persistent Custom, a registered `FrameRenderer`, and explicitly requested services. It is shared by the Game / Scene window and Windows Player; the shared crate does not depend on the editor, Vulkan, or gameplay packages.
+The game path uses `GraphDocument.game`: GameProject, scenes/prefabs, and ExecutionGraph. `SystemRegistry` registers a descriptor together with an `ExecutableSystem` factory. `SystemExecutor` creates instances and executes saved stages/nodes in the specified order. Resource types, required ports, `requires`, and `after` are validated before execution; the executor does not gain a branch for each new module name. `GameSession` owns the Play copy, a fixed 1/60 clock, and the canonical `GameState.world: EcsWorld`. The ECS path has no second provider; Object and explicitly connected third-party providers serve as compatible projections. `module-engine-host` connects the session, content, a registered `FrameRenderer`, and explicitly requested services. It is shared by the Game / Scene window and Windows Player; the shared crate does not depend on the editor, Vulkan, or gameplay packages.
 
 Game order lives in `game.execution`; it is not inferred from node positions or the legacy Scalar chain. In the new `game-project.json`, scene components define actor speed; the old scalar controller is not its game loop. A shared native-system API does not mean that a universal scheduler already executes all root Graph modules.
 
@@ -104,8 +102,7 @@ For the retained ECS path Host keeps current object poses and the changed
 endpoints from the preceding tick. Compatibility paths use two raw snapshots.
 Both attach content after interpolation. This leaves
 authored/state data discrete, requires explicit lifetime/discontinuity boundaries,
-and adds about one tick of visual delay. Extra renders never execute gameplay or
-Custom. Static sub-tick samples are suppressed. Frame provenance and the actual
+and adds about one tick of visual delay. Extra renders never execute gameplay. Static sub-tick samples are suppressed. Frame provenance and the actual
 camera stay attached to completed pixels. Native evidence is source- and
 scope-bound. See the [October presentation evidence](archive/gpu-presentation-20261018.md),
 [Host contract](shared-game-host.md) and [worker schedule](game-worker.md#interpolated-presentation).
@@ -135,7 +132,7 @@ stores authored values. Play uses a separate copy. Full can change architecture
 with verified sources. Team uses the pinned composition and limits edits to
 permitted Project data and exposed parameters. Export resolves the native features for the saved project.
 Full can build the matching Player, and Team uses a verified prebuilt variant.
-The standalone Player gets the required assets and compiled workers and shaders
+The standalone Player gets the required assets and compiled game code and shaders
 for its selected path. It runs without Editor, SDK or compilers. See [Full, Team
 and Player](distribution.md) and [feature selection and package pins](engine-profiles.md#windows-player-export).
 
@@ -154,7 +151,7 @@ and its source binding](https://github.com/ModuleEngine/ModuleEngine/pull/158).
 
 ## Candidates, state, and failure
 
-Rust compiles in the background. A compatible version transfers explicitly declared state; an incompatible one remains a candidate until reset or migration JSON is provided. Legacy Preview and game instances have separate owned state. A persistent worker eliminates process startup on every tick; after a timeout/panic/invalid packet, it restarts with the last accepted JSON. Globals are not a persistence/migration contract and are not portable between versions.
+Native Rust changes require an explicit trusted build and the supported restart/update route of the [native game](native-game.md). A failed candidate must preserve the accepted authored document and confirmed progress. The retired Custom compiler, code cache, worker IPC and script-state recovery are absent. A process crash and a rejected tick have different recovery boundaries; native globals and external effects are not covered by a JSON state snapshot.
 
 The game executor runs initialize/step for all systems and validates all staged outputs; the host transaction then validates and applies the world command batch, and only then are system commit hooks run. An error invokes rollback in the participating systems and host transaction, restoring world/resources/events/owned state. GameSession retains one ECS between fixed ticks and direct commands. Its [fixed-tick journal](ecs-world.md#lifetime-and-transactions) is applied to canonical storage after all commit hooks succeed. If a compatible external WorldProvider is selected, its instance is retained too; a new instance is created on scene entry, transition, or Restart. The provider must implement validate_commands without side effects and apply_commands atomically. To roll back after publication, the host applies an inverse portable batch; hidden state and external native effects require their own transactional hooks. Writing a file does not automatically become reversible, and rollback failure is reported explicitly. After a scene transition, scene systems are recreated; the persistent player carries components across while using the destination's local transforms/references.
 
@@ -164,11 +161,11 @@ Applying a compatible render graph/HLSL or permitted Project controls preserves 
 
 ## History and merging
 
-Undo/redo and checkpoints preserve GraphDocument, including scenes, prefabs, graphs, source code, and parameters. They do not preserve live objects, timers, GPU resources, or Custom runtime state. Restoring a document does not rewind Play.
+Undo/redo and checkpoints preserve GraphDocument, including scenes, prefabs, graphs, HLSL text, and parameters. They do not preserve live objects, timers, GPU resources, or native game-process state. Restoring a document does not rewind Play.
 
 Merge normalizes ordinary Graph nodes by ID and edges by input. It tracks the authored sequence at each level and requires a choice for the entire graph scope when concurrent ordering changes are incompatible. Scene objects merge by unique ID with whole-record semantics. The result must match an input order and link structure. Parameters of distinct systems can merge on an identical schedule. Ambiguities retain the entire array with base, ours and theirs. The preview keeps the base at each conflict.
 
-More detail: [format](graph-format.md), [module execution](module-execution.md), [scenes](scenes.md), [game editor](editor-game.md), [content](content.md), [Custom state](custom-state.md), [history](history-assets.md).
+More detail: [format](graph-format.md), [module execution](module-execution.md), [scenes](scenes.md), [game editor](editor-game.md), [content](content.md), [Native game code](native-game.md), [history](history-assets.md).
 
 The precise format 4 contracts, explicit profile publication, migration into a copy, and separate feature-selected Players are described in [Engine profiles](engine-profiles.md). The shared Host does not depend on the editor; Player and the editor install the same source contracts through composition.
 

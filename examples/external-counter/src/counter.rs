@@ -133,7 +133,7 @@ pub fn install_contract(
         initial_camera: |_| Camera::default(),
         follow_target: |_| None,
         decorate_snapshot: |_, _| {},
-        script_input: |input| serde_json::to_value(input).expect("portable game input"),
+
         validate_event: |_| Ok(()),
         validate_state: |state| match state.module_data.get(PRESENTATION) {
             Some(value) if !value.is_u64() => Err("Invalid displayed counter".into()),

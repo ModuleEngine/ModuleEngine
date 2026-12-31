@@ -7,11 +7,11 @@ between two source revisions. It does not change TAA, its shaders, or the exact
 image criterion. A successful evidence collection does not establish a speed
 improvement, window presentation quality, or acceptance of a renderer change.
 
-The driver loads a sealed 50-character Fox Player package and executes its packaged
-Custom worker. It validates every sealed input, the selected clips and speed,
+The driver loads a sealed 50-character Fox Player package and executes the native interaction system.
+It validates every sealed input, the selected clips and speed,
 all 50 actually evaluated poses, game state, ordered events, and the physical GPU.
 The assignment file identifies each owner, clip and phase. Supply the same scene,
-worker and resource bytes to both sides; differences in a package seal alone are
+native system configuration and resource bytes to both sides. Differences in a package seal alone are
 not evidence that the executed inputs differ.
 
 ## Sequence and outputs

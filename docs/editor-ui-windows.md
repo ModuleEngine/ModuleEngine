@@ -236,7 +236,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 **Entry:** Tools → Project Settings or Windows → Project Settings.
 
-**Access and scope:** Only Engine-exposed controls and participating owner schemas; same rules apply to scripts.
+**Access and scope:** Only Engine-exposed controls and participating native owner schemas.
 
 **Sources:** [crates/editor/src/properties.rs::project_settings_panel](../crates/editor/src/properties.rs), [docs/settings.md](settings.md)
 
@@ -524,7 +524,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 **Entry:** Windows → Game; global Play and local controls operate the same session.
 
-**Access and scope:** Existing GameHost preparation, source/compiled logic capabilities and bounded worker/input contracts.
+**Access and scope:** Native GameHost preparation, installed game systems and bounded actor/input contracts.
 
 **Sources:** [crates/editor/src/app.rs::game_scene_panel](../crates/editor/src/app.rs), [crates/editor/src/game_ui.rs::scene_ui](../crates/editor/src/game_ui.rs)
 
@@ -548,7 +548,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 | Empty / no selection | No authored game scene: explain the missing game route; do not silently substitute the legacy 3D demo. |
 | Busy / preparing | Preparing logic/resources or renderer candidate: nonblocking status, real Stop capability and labelled previous pixels. |
 | Draft / modified | Play state is transient, not a dirty authored document. Unresolved authoring drafts block launch under existing guards. |
-| Error / rejected | Worker/input/Custom error pauses or rejects according to its contract; show state tick/pixel revision and recovery route. |
+| Error / rejected | Native actor/input error pauses or rejects according to its contract; show state tick/pixel revision and recovery route. |
 | Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
 | Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
 | Narrow / short area | Keep session controls in the shared shell and viewport-specific actions in labelled overflow. Do not add another local Play/Stop row when the pane narrows; the Game viewport retains focus/state indication. |
@@ -623,55 +623,6 @@ Widget kind describes presentation, not a new serialization type. Example values
 - Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
 
 **Mockups:** [Layout](media/editor-ui-catalog/p11.svg) · [State sheet](media/editor-ui-catalog/p11-states.svg).
-
-<a id="p12"></a>
-
-## P12 — Custom / Rust — side by side
-
-**Current surface; proposed layout.**
-
-**Purpose:** Edit a named Rust source and its supported visual representation while observing candidate status.
-
-**Entry:** Windows → Custom / Rust; source picker and Text/Graph/Side by side select local views (V07/V08).
-
-**Access and scope:** Use can_edit_source and the real game/non-game slot policies; not all Rust editing is inferred to require Full.
-
-**Sources:** [crates/editor/src/panes.rs::rust_area](../crates/editor/src/panes.rs), [crates/editor/src/app.rs::custom_panel](../crates/editor/src/app.rs), [crates/editor/src/game_ui.rs::custom_editor_ui](../crates/editor/src/game_ui.rs), [docs/custom-rust.md](custom-rust.md)
-
-### Requirements
-
-- Text, supported graph and side inspector share the same source; show the exact slot and game/root context.
-
-- Unsupported Rust stays editable as preserved text fragments; no claim of full Rust visual coverage.
-
-- Compiler error retains working code/state. Compatible hot reload keeps state; reset/migration requires explicit V09 action.
-
-**Actions / controls:** `Choose source`, `Text`, `Graph`, `Side by side`, `Apply Rust`, `Open state recovery`
-
-### States
-
-| State | Required behavior |
-| --- | --- |
-| Ready / normal | Selected data and actual command availability are visible. |
-| Empty / no selection | No editable source for this context: explain the slot/permission and show only an already supported navigation route. |
-| Busy / preparing | Candidate compiling off the UI thread; show slot/revision and retain previous working code/state. |
-| Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Compiler/ABI/state rejection names the candidate and keeps its text; the current source must match before reset/migrate. |
-| Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
-
-**Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
-
-**Data / lifecycle:** Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.
-
-**Implementation acceptance:**
-
-- Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.
-
-- Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
-
-**Mockups:** [Layout](media/editor-ui-catalog/p12.svg) · [State sheet](media/editor-ui-catalog/p12-states.svg).
 
 <a id="p13"></a>
 
@@ -863,7 +814,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 | --- | --- |
 | Ready / normal | Display source-backed facts and supported navigation; viewing has no authoring or initialization side effects. |
 | Empty / no selection | No graph errors is a factual validation result, not certification of every subsystem or performance. |
-| Busy / preparing | Render/Custom preparation is indeterminate unless real progress exists; keep operation ownership and last-good state visible. |
+| Busy / preparing | Renderer/native GameHost preparation is indeterminate unless real progress exists; keep operation ownership and last-good state visible. |
 | Draft / modified | Not applicable: this view does not own an authored draft; show project dirty state only in the shell. |
 | Error / rejected | Explain the failed evidence/read operation and retain the previous readable record with its provenance. |
 | Restricted / read-only | Omit or disable unsupported navigation under actual rights; retaining an area never unlocks it. |
@@ -1234,7 +1185,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 | Error / rejected | Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires. |
 | Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
 | Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Overflow tabs/secondary commands; retain project identity and an active-area switcher below 480 logical points wide or 240 high, clamped to work area. |
+| Narrow / short area | The original design places secondary commands and tabs in overflow. Below 480 points wide or 240 high, it keeps the project identity and an active-area switcher within the available work area. |
 
 **Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
 
@@ -1252,25 +1203,27 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 ## S02 — Secondary native editor window
 
-**Implemented surface; acceptance evidence is scoped in [area-host verification](archive/release-042-area-hosts-verification.md).**
+**Current surface; proposed layout.**
+
+The [area-host verification](archive/release-042-area-hosts-verification.md) describes the tested window operations and their limits.
 
 **Purpose:** Move an editor area to another OS window while sharing one document/history.
 
-**Entry:** Area → Move to new window or free-header tear-off. Drag to a main/floating leaf edge for docking; there is no Return command.
+**Entry:** Choose Area → Move to new window or drag the free part of the header away. To dock it again, drag the header to the edge of a target area in any editor window.
 
-**Access and scope:** Same project and rights as the main window; a real OS host owns a split tree, not an embedded egui floating panel.
+**Access and scope:** All windows share the project and its access rights. Each native window manages its own arrangement of areas.
 
-**Sources:** [docs/editor-clarity-plan.md](editor-clarity-plan.md), [docs/editor-ui-spec.md](editor-ui-spec.md), [crates/editor/src/panes.rs::PaneSnapshot](../crates/editor/src/panes.rs)
+**Sources:** [crates/editor/src/native_windows.rs::detach_editor_area](../crates/editor/src/native_windows.rs), [crates/editor/src/native_windows.rs::draw_detached_areas](../crates/editor/src/native_windows.rs), [crates/editor/src/dock.rs::close_host](../crates/editor/src/dock.rs), [docs/editor-ui-spec.md](editor-ui-spec.md)
 
 ### Requirements
 
-- Move one leaf rather than duplicate it; preserve stable identity and camera/navigation. Main and floating hosts use one Area command list and tree renderer; split/type choice stay inside the host.
+- Moving an area keeps its ID, camera and navigation state. Every window uses the same Area menu and layout controls. Splitting an area and switching its view keep it in the same window.
 
-- Area Close removes only its addressed leaf. OS × closes all current leaves of that host; other hosts/project remain open. Host ID survives closing its original first leaf. Explicit drag docking preserves leaf IDs/views. Closed leaves stay absent after save/reopen. The final-main Close explanation is disabled hover help, not a permanent menu paragraph.
+- Close area removes only the selected area. The system × closes all areas in that secondary window. The rest of the project stays open. Closing the first area keeps the window ID while other areas remain. Docking preserves area IDs and views. Closed areas stay closed after saving and reopening the layout. Hover over the disabled Close command for the last main area to see why it is unavailable.
 
 - Shared changes/Undo are immediate; repaint/resource/focus lifetime is per native window, including monitor/DPI recovery.
 
-**Actions / controls:** `Split horizontally`, `Split vertically`, `Close area · keep neighboring area`, `Move to new window`; native OS × closes the host.
+**Actions / controls:** `Split horizontally`, `Split vertically`, `Close area · keep neighboring area`, `Move to new window`
 
 ### States
 
@@ -1280,9 +1233,9 @@ Widget kind describes presentation, not a new serialization type. Example values
 | Empty / no selection | Explain the missing selection or empty collection; offer only a supported creation or navigation route. |
 | Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
 | Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Dock/monitor restoration failure retains the area and unsaved document; show recovery in an available window. |
+| Error / rejected | A failed docking operation or monitor change keeps the area and the unsaved document. Offer recovery in a visible window. |
 | Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Original split slot no longer exists or monitor is disconnected: rehome inside the visible work area without resetting content. |
+| Missing / stale dependency | Move an offscreen window onto an available monitor and retain its contents. |
 | Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
 
 **Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
@@ -1296,3 +1249,11 @@ Widget kind describes presentation, not a new serialization type. Example values
 - Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
 
 **Mockups:** [Layout](media/editor-ui-catalog/s02.svg) · [State sheet](media/editor-ui-catalog/s02-states.svg).
+
+<a id="p12"></a>
+
+## P12 — Custom / Rust — side by side
+
+**Removed from Editor; historical design.** The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.
+
+Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: [SVG](media/editor-ui-catalog/p12.svg), [states](media/editor-ui-catalog/p12-states.svg).

@@ -108,6 +108,8 @@ mod error {
             #[source]
             source: Arc<io::Error>,
         },
+        #[error("Precompiled Player shader manifest: {0}; re-export this graph")]
+        Manifest(String),
         #[error("Precompiled Player shader {path}: {source}; re-export this graph")]
         SealedArtifact {
             path: PathBuf,

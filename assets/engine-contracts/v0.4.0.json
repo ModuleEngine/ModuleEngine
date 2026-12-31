@@ -1,8 +1,6 @@
 {
   "module_versions": {
     "clock.time": "0.4.0",
-    "custom.rust": "0.4.0",
-    "custom.rust.update": "0.4.0",
     "example.spin": "0.4.0",
     "game.ai": "0.4.0",
     "game.audio": "0.4.0",
@@ -10,6 +8,7 @@
     "game.combat": "0.4.0",
     "game.health": "0.4.0",
     "game.input": "0.4.0",
+    "game.interaction-feedback": "0.4.0",
     "game.motion": "0.4.0",
     "game.movement": "0.4.0",
     "game.portals": "0.4.0",
@@ -112,7 +111,6 @@
     }
   },
   "system_state_schemas": {
-    "custom.rust.update": "owned-rust-state-v1",
     "example.spin": "example.spin/1",
     "game.ai": "game.ai/1",
     "game.audio": "game.audio/1",
@@ -120,6 +118,7 @@
     "game.combat": "game.combat/1",
     "game.health": "game.health/1",
     "game.input": "game.input/1",
+    "game.interaction-feedback": "game.interaction-feedback/1",
     "game.movement": "game.movement/1",
     "game.portals": "game.portals/1",
     "puzzle.result": "puzzle.result/1",

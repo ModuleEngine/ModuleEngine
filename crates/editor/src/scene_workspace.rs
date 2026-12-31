@@ -63,30 +63,19 @@ impl Editor {
             .as_ref()
             .map(|package| package.package_root.clone())
             .unwrap_or_else(crate::project::source_root);
-        let compile = self
+        let native_root = self
             .distribution
             .as_ref()
-            .and_then(|package| package.compile_root().ok());
+            .and_then(|package| package.native_root().ok());
         self.game_workbench
-            .set_engine_context(compile.as_deref(), &backend);
-        (root, compile)
+            .set_engine_context(native_root.as_deref(), &backend);
+        (root, native_root)
     }
 
     pub(super) fn game_context(&mut self) -> Result<(PathBuf, Option<PathBuf>, WorldKind), String> {
-        if let Some(distribution) = self.distribution.as_ref()
-            && let Err(error) = distribution.check_custom_consent()
-            && self
-                .document
-                .game
-                .as_ref()
-                .is_some_and(|game| !crate::game_host::script_ids(game, &self.registry).is_empty())
-        {
-            // A missing compiler would select Player's precompiled-script path.
-            return Err(error);
-        }
-        let (root, compile) = self.configure_game_roots();
+        let (root, native_root) = self.configure_game_roots();
         let kind = crate::game_host::selected_world_kind(&self.document, &self.registry)?;
-        Ok((root, compile, kind))
+        Ok((root, native_root, kind))
     }
     pub(super) fn scene_selection(&self) -> Option<(String, u64)> {
         self.game_workbench
@@ -219,9 +208,9 @@ impl Editor {
             return;
         }
         self.game_workbench.mark_scene_view_visible(owner);
-        if let Err(error) = self.game_context().and_then(|(root, compile, kind)| {
+        if let Err(error) = self.game_context().and_then(|(root, native_root, kind)| {
             self.game_workbench
-                .ensure_preview(&self.document, &root, compile.as_deref(), kind)
+                .ensure_preview(&self.document, &root, native_root.as_deref(), kind)
         }) {
             ui.colored_label(egui::Color32::LIGHT_RED, error);
             if self.game_workbench.preview_host.is_none() {
@@ -606,15 +595,14 @@ mod tests {
     #[cfg(feature = "history-probe")]
     #[test]
     fn first_history_scene_preview_cost_and_cancel() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         for visible in [false, true] {
             let mut editor = editor();
-            let (root, compile, kind) = editor.game_context().unwrap();
+            let (root, native_root, kind) = editor.game_context().unwrap();
             if visible {
                 editor
                     .game_workbench
-                    .ensure_preview(&editor.document, &root, compile.as_deref(), kind)
+                    .ensure_preview(&editor.document, &root, native_root.as_deref(), kind)
                     .unwrap();
             }
             let before = editor.document.clone();
@@ -680,8 +668,6 @@ mod tests {
     fn initial_scene_preparation_draws_waiting_ui_before_host_is_ready() {
         crate::requires_editor_vulkan!();
         let mut editor = editor();
-        // Keep the native Scene load while removing the demo's gameplay compile.
-        editor.document.game.as_mut().unwrap().execution = Default::default();
         editor.game_workbench.set_deferred_preparation(true);
         let ctx = egui::Context::default();
         let mut view = SceneViewportState::default();
@@ -807,10 +793,9 @@ mod tests {
     }
     #[test]
     fn cancelling_a_transform_restores_the_document_when_preview_loses_its_model() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let mut editor = editor();
-        let (root, compile, kind) = editor.game_context().unwrap();
+        let (root, native_root, kind) = editor.game_context().unwrap();
         let initial = editor.document.clone();
         let original = initial.game.as_ref().unwrap().scenes["arena"]
             .objects
@@ -833,7 +818,7 @@ mod tests {
         for escape in [true, false] {
             editor
                 .game_workbench
-                .ensure_preview(&initial, &root, compile.as_deref(), kind)
+                .ensure_preview(&initial, &root, native_root.as_deref(), kind)
                 .unwrap();
             editor
                 .apply_scene_action(SceneAction::BeginGesture { id: 1 })
@@ -1216,13 +1201,12 @@ mod tests {
     }
     #[test]
     fn retained_preview_survives_transform_updates_and_game_camera_is_independent() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let mut editor = editor();
-        let (root, compile, kind) = editor.game_context().unwrap();
+        let (root, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &root, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &root, native_root.as_deref(), kind)
             .unwrap();
         let preview_address =
             editor.game_workbench.preview_host.as_ref().unwrap() as *const GameHost;
@@ -1277,7 +1261,7 @@ mod tests {
             .unwrap();
         editor
             .game_workbench
-            .ensure(&editor.document, &root, compile.as_deref(), kind)
+            .ensure(&editor.document, &root, native_root.as_deref(), kind)
             .unwrap();
         let game_camera = editor.game_workbench.host.as_ref().unwrap().camera;
         editor
@@ -1319,25 +1303,24 @@ mod tests {
     }
     #[test]
     fn game_opened_before_play_uses_latest_author_scene_and_pause_retains_live_copy() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let mut editor = editor();
-        let (root, compile, kind) = editor.game_context().unwrap();
+        let (root, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &root, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &root, native_root.as_deref(), kind)
             .unwrap();
         // Opening Game prepares its stopped view before any gameplay tick.
         editor
             .game_workbench
-            .ensure(&editor.document, &root, compile.as_deref(), kind)
+            .ensure(&editor.document, &root, native_root.as_deref(), kind)
             .unwrap();
         let host = editor.game_workbench.host.as_mut().unwrap();
         let decoded = host
             .content
             .load_model("assets/models/demo_crystal.glb")
             .unwrap();
-        let slot = host.slots.values().next().unwrap().clone();
+        let retained_host = host.instance_id();
         host.camera.yaw = 1.2;
         host.camera.pitch = 0.8;
         host.camera.distance = 17.;
@@ -1392,10 +1375,7 @@ mod tests {
                 .load_model("assets/models/demo_crystal.glb")
                 .unwrap()
         ));
-        assert!(std::sync::Arc::ptr_eq(
-            &slot,
-            host.slots.values().next().unwrap()
-        ));
+        assert_eq!(retained_host, host.instance_id());
         assert!(!editor.game_workbench.is_play_session());
         assert_eq!(
             editor.game_workbench.preview_host.as_ref().unwrap().camera,
@@ -1480,7 +1460,7 @@ mod tests {
         assert_eq!(editor.document, expected_author);
         editor
             .game_workbench
-            .ensure(&editor.document, &root, compile.as_deref(), kind)
+            .ensure(&editor.document, &root, native_root.as_deref(), kind)
             .unwrap();
         let host = editor.game_workbench.host.as_ref().unwrap();
         assert_eq!(

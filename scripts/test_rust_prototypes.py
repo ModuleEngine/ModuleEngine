@@ -10,15 +10,10 @@ def load_tests(loader, tests, pattern):
     directory = Path(__file__).resolve().parent / "rust_prototypes"
     sys.path.insert(0, str(directory))
     try:
-        names = {path.stem for path in directory.glob("p[012]_test_*.py")}
+        names = {path.stem for path in directory.glob("p[02]_test_*.py")}
         required = {
             "p0_test_journal",
-            "p0_test_timeline",
-            "p1_test_build",
-            "p1_test_inputs",
             "p2_test_models",
-            "p1_test_protocol",
-            "p1_test_snapshot",
         }
         if missing := required - names:
             raise AssertionError(f"Missing prototype controls: {sorted(missing)}")

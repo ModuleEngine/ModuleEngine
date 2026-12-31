@@ -1,7 +1,7 @@
-//! Bounded package diagnostic through the actual Custom menu and settings API.
+//! Bounded package diagnostic through a native menu and the settings API.
 //! Evidence is outside the sealed package; normal play does not run this code.
 use eframe::egui;
-use module_engine_core::{GameInput, ScriptSettingsSnapshot, ScriptUiItem, ScriptUiSnapshot};
+use module_engine_core::{GameInput, PlayerSettingsSnapshot, PlayerUiItem, PlayerUiSnapshot};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -34,9 +34,9 @@ fn destination(path: &Path) -> Result<PathBuf, String> {
 
 fn menu_frame(
     ctx: &egui::Context,
-    menus: &ScriptUiSnapshot,
-    settings: &ScriptSettingsSnapshot,
-    displayed: &ScriptSettingsSnapshot,
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    displayed: &PlayerSettingsSnapshot,
     events: Vec<egui::Event>,
 ) -> (egui::FullOutput, GameInput) {
     let mut input = GameInput::default();
@@ -53,7 +53,7 @@ fn menu_frame(
         |ui| {
             let rect = ui.max_rect();
             input =
-                crate::script_ui::draw_script_ui(ui, rect, menus, settings, displayed, None).input;
+                crate::player_ui::draw_player_ui(ui, rect, menus, settings, displayed, None).input;
         },
     );
     (output, input)
@@ -68,7 +68,7 @@ fn text(output: &egui::FullOutput) -> Vec<String> {
         })
         .collect()
 }
-fn center(output: &egui::FullOutput, label: &str, last: bool) -> Result<egui::Pos2, String> {
+fn center(output: egui::FullOutput, label: &str, last: bool) -> Result<egui::Pos2, String> {
     let candidates = output
         .shapes
         .iter()
@@ -80,6 +80,7 @@ fn center(output: &egui::FullOutput, label: &str, last: bool) -> Result<egui::Po
             _ => None,
         })
         .collect::<Vec<_>>();
+    output.drop_without_applying_deltas();
     (if last {
         candidates.last()
     } else {
@@ -103,9 +104,9 @@ fn pointer(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
 /// Select through the same egui control used in Player, then return its action.
 pub fn choose_in_menu(
     ctx: &egui::Context,
-    menus: &ScriptUiSnapshot,
-    settings: &ScriptSettingsSnapshot,
-    displayed: &ScriptSettingsSnapshot,
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    displayed: &PlayerSettingsSnapshot,
     setting: &str,
     option: &str,
 ) -> Result<GameInput, String> {
@@ -125,7 +126,7 @@ pub fn choose_in_menu(
         .flat_map(|(instance, panels)| {
             panels.iter().flat_map(move |panel| {
                 panel.items.iter().filter_map(move |item| match item {
-                    ScriptUiItem::Choice {
+                    PlayerUiItem::Choice {
                         id, setting: bound, ..
                     } if bound == setting => Some((instance, id)),
                     _ => None,
@@ -143,16 +144,14 @@ pub fn choose_in_menu(
             .drop_without_applying_deltas();
     }
     let (output, _) = menu_frame(ctx, menus, settings, displayed, vec![]);
-    let combo = center(&output, selected, false)?;
-    output.drop_without_applying_deltas();
+    let combo = center(output, selected, false)?;
     for pressed in [true, false] {
         menu_frame(ctx, menus, settings, displayed, pointer(combo, pressed))
             .0
             .drop_without_applying_deltas();
     }
     let (output, _) = menu_frame(ctx, menus, settings, displayed, vec![]);
-    let button = center(&output, &chosen.label, true)?;
-    output.drop_without_applying_deltas();
+    let button = center(output, &chosen.label, true)?;
     let mut input = GameInput::default();
     for pressed in [true, false] {
         let (output, action) =
@@ -161,7 +160,7 @@ pub fn choose_in_menu(
         input.actions.extend(action.actions);
         input.action_values.extend(action.action_values);
     }
-    let key = module_engine_core::script_ui_action_key(bindings[0].0, bindings[0].1);
+    let key = module_engine_core::player_ui_action_key(bindings[0].0, bindings[0].1);
     if !input.actions.contains(&key) || input.action_values.get(&key) != Some(&json!(option)) {
         return Err("The actual menu control did not emit the requested scoped action".into());
     }
@@ -211,6 +210,31 @@ fn lock_save(_: &Path, _: &str) -> Result<fs::File, String> {
     Err("The native save-sharing diagnostic is Windows-only".into())
 }
 
+// The fallback exercises an exposed setting in games that have no UI.
+// Existing menus are authoritative. A missing or ambiguous binding in one
+// must be reported by choose_in_menu instead of substituting a new control.
+pub(crate) fn fallback_panel(
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    setting: &str,
+) -> Result<Option<module_engine_core::PlayerUiPanel>, String> {
+    if !menus.is_empty() {
+        return Ok(None);
+    }
+    let definition = settings.get(setting).ok_or("Unknown native setting")?;
+    Ok(Some(module_engine_core::PlayerUiPanel {
+        id: "native-settings".into(),
+        title: "Display settings".into(),
+        position: [12.0, 12.0],
+        width: 360.,
+        items: vec![PlayerUiItem::Choice {
+            id: "chosen-setting".into(),
+            label: definition.label.clone(),
+            setting: setting.into(),
+        }],
+    }))
+}
+
 pub fn run(
     root: &Path,
     output: &Path,
@@ -232,6 +256,9 @@ pub fn run(
     {
         return Err("Settings diagnostics need a new or empty evidence directory".into());
     }
+    if choice.is_some() && state_root.is_none() {
+        return Err("Changing a setting requires an explicit diagnostic profile".into());
+    }
     let profile = state_root.map(destination).transpose()?;
     if profile
         .as_ref()
@@ -245,7 +272,21 @@ pub fn run(
         host.step(1. / 60., &GameInput::default())?;
     }
     let before = host.player_settings_snapshot()?;
-    let menus = host.script_ui_snapshot()?;
+    let mut menus = host.player_ui_snapshot()?;
+    if let Some((setting, _)) = choice
+        && let Some(panel) = fallback_panel(&menus, &before, setting)?
+    {
+        let owner = host
+            .accepted_document()
+            .game
+            .as_ref()
+            .and_then(|game| game.execution.stages.iter().flat_map(|s| &s.nodes).next())
+            .ok_or("Native diagnostic requires a scheduled owner")?
+            .id
+            .clone();
+        host.set_player_menu(&owner, vec![panel])?;
+        menus = host.player_ui_snapshot()?;
+    }
     let ctx = egui::Context::default();
     crate::configure_style(&ctx);
     ctx.all_styles_mut(|style| style.animation_time = 0.);
@@ -286,7 +327,7 @@ pub fn run(
         host.step(1. / 60., &input)?;
     }
     let current = host.player_settings_snapshot()?;
-    let current_menus = host.script_ui_snapshot()?;
+    let current_menus = host.player_ui_snapshot()?;
     let (view, _) = menu_frame(&ctx, &current_menus, &current, &before, vec![]);
     let transition_labels = text(&view);
     view.drop_without_applying_deltas();
@@ -295,14 +336,14 @@ pub fn run(
     let labels_after = text(&view);
     view.drop_without_applying_deltas();
     let package_hashes = crate::package::check_receipt(&root, &before_files)?;
-    let report = json!({"kind":"standalone-player-custom-menu","process_id":std::process::id(),
+    let report = json!({"kind":"standalone-player-native-menu","process_id":std::process::id(),
         "executable":std::env::current_exe().map_err(|e|e.to_string())?,"sdk":module_engine_core::SdkIdentity::current(),
         "state_root":profile,"package_root":root,"source_compilation":false,"native_features":crate::compiled_features(),
         "before":before,"after":current,"menu_before":menus,"menu_after":current_menus,"input":input,
         "labels_before":labels_before,"labels_after":labels_after,"transition_labels":transition_labels,
         "preference_service":host.player_preferences_diagnostics(),"package_files_unchanged":true,"package_hashes":package_hashes,
         "denied_save_test":deny_save,"renderer":host.device,"render_size":[960,540],
-        "scope":"Actual sealed Custom worker and egui choice pointer events, then real native GameHost pixels. No desktop window or human observation is implied."});
+        "scope":"Native menu input and GameHost rendering of the sealed package. Only the diagnostic can supply a missing menu."});
     fs::write(
         output.join("settings-report.json"),
         serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,

@@ -1,9 +1,9 @@
 //! Module-owned typed data and the boundary between engine authoring and a game
-//! project's permitted controls. These checks apply to UI and compiled scripts.
+//! project's permitted controls. These checks apply to UI and native gameplay controls.
 
 use crate::{
     ControlCommand, Graph, GraphDocument, ModuleDescriptor, ModuleRegistry, ModuleRole,
-    RenderCommand, ScriptMode,
+    RenderCommand,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -313,7 +313,7 @@ impl RenderSettingsCleanupReport {
 /// back to that group default. Other definitions, values and rule order remain
 /// unchanged, including unrelated invalid settings that need their own repair.
 /// This mutates document data only, so callers can include it in the same Undo
-/// transaction as the graph edit. Custom source text is never rewritten here.
+/// transaction as the graph edit. Shader source text is never rewritten here.
 pub fn cleanup_removed_render_settings(
     document: &mut GraphDocument,
     removed_passes: &BTreeSet<String>,
@@ -915,7 +915,7 @@ fn same_command(a: &RenderCommand, b: &RenderCommand) -> bool {
     }
 }
 
-/// Project scripts can mutate the world, but renderer controls must satisfy the
+/// Native game systems can mutate the world, but renderer controls must satisfy the
 /// same range/ready-variant policy as the project inspector.
 pub fn validate_project_controls(
     document: &GraphDocument,
@@ -1047,14 +1047,14 @@ pub fn default_renderer_exposure(tonemap_pass: &str, aa_pass: &str) -> EngineExp
     }
 }
 
-/// A real gameplay-data contribution; its field is read by ordinary Rust Custom.
+/// A native gameplay-data contribution for per-participant motion.
 /// It deliberately provides no fictitious networking execution backend.
 pub fn motion_property_module() -> ModuleDescriptor {
     ModuleDescriptor {
         roles: vec![],
         id: "game.motion".into(),
         label: "Gameplay motion".into(),
-        description: "Typed per-participant motion data available to Rust Custom".into(),
+        description: "Typed per-participant motion data for native gameplay".into(),
         inputs: vec![],
         outputs: vec![],
         properties: vec![PropertySchema {
@@ -1641,25 +1641,19 @@ pub fn validate_project_edit(
     baseline: &GraphDocument,
     registry: &ModuleRegistry,
 ) -> Result<(), String> {
-    fn architecture(graph: &Graph, registry: &ModuleRegistry) -> Graph {
+    fn architecture(graph: &Graph) -> Graph {
         let mut result = graph.clone();
         for node in &mut result.nodes {
             node.position = [0.0, 0.0];
             node.label.clear();
-            if registry.script_mode(&node.module) == Some(ScriptMode::Update)
-                && let Some(params) = node.params.as_object_mut()
-            {
-                params.remove("code_layout");
-                params.remove("code_layout_keys");
-            }
             if let Some(inner) = &mut node.subgraph {
-                **inner = architecture(inner, registry);
+                **inner = architecture(inner);
             }
         }
         result
     }
     if candidate.schema_version != baseline.schema_version
-        || architecture(&candidate.root, registry) != architecture(&baseline.root, registry)
+        || architecture(&candidate.root) != architecture(&baseline.root)
         || candidate.engine != baseline.engine
         || candidate.shader_sources != baseline.shader_sources
         || candidate.module_versions != baseline.module_versions
@@ -1669,35 +1663,6 @@ pub fn validate_project_edit(
             != baseline.game.as_ref().map(|g| &g.execution)
     {
         return Err("Project edits cannot change the locked engine architecture, exposure, shader sources, module versions or selected profile/contract lock".into());
-    }
-    if candidate.custom_sources.keys().collect::<Vec<_>>()
-        != baseline.custom_sources.keys().collect::<Vec<_>>()
-    {
-        return Err("Project edits cannot add/remove engine-bound source IDs".into());
-    }
-    let mut gameplay_sources = baseline
-        .root
-        .nodes
-        .iter()
-        .filter(|n| registry.script_mode(&n.module) == Some(ScriptMode::Update))
-        .filter_map(|n| n.params.get("source_id").and_then(Value::as_str))
-        .collect::<BTreeSet<_>>();
-    if let Some(game) = &baseline.game {
-        gameplay_sources.extend(
-            game.execution
-                .stages
-                .iter()
-                .flat_map(|s| &s.nodes)
-                .filter(|n| registry.script_mode(&n.module) == Some(ScriptMode::Update))
-                .filter_map(|n| n.params.get("source_id").and_then(Value::as_str)),
-        );
-    }
-    for (id, source) in &baseline.custom_sources {
-        if !gameplay_sources.contains(id.as_str())
-            && candidate.custom_sources.get(id) != Some(source)
-        {
-            return Err(format!("Source {id} is engine-owned"));
-        }
     }
     let errors = crate::validate_graph(candidate, registry)
         .into_iter()
@@ -1722,8 +1687,8 @@ pub fn prepare_team_document(document: &GraphDocument) -> GraphDocument {
 mod tests {
     use super::*;
     use crate::{
-        Camera, Frame, FrameRenderer, RenderOverrides, Runtime, SceneSnapshot, ScriptContext,
-        SoftwareRenderer, WorldKind, demo_document,
+        Camera, Frame, FrameRenderer, RenderOverrides, Runtime, SceneSnapshot, SoftwareRenderer,
+        WorldKind, demo_document,
     };
 
     fn network_fixture() -> ModuleDescriptor {
@@ -2186,9 +2151,6 @@ mod tests {
             kept_rule.clone(),
         ];
         document
-            .custom_sources
-            .insert("code".into(), "gone.color".into());
-        document
             .shader_sources
             .insert("shader".into(), "gone.color".into());
         document.asset_manifest = json!({"metadata": "gone.color"});
@@ -2299,9 +2261,6 @@ mod tests {
             .insert("other".into(), "unknown".into());
         document.name = "Unrelated metadata".into();
         document
-            .custom_sources
-            .insert("code".into(), "aa.color".into());
-        document
             .shader_sources
             .insert("shader".into(), "aa.color".into());
         document.asset_manifest = json!({"metadata": "aa.color"});
@@ -2326,7 +2285,7 @@ mod tests {
     }
 
     #[test]
-    fn project_commands_choose_real_ready_presets_and_share_script_ranges() {
+    fn project_commands_choose_real_ready_presets_and_share_control_ranges() {
         let mut document = demo_document(WorldKind::Objects);
         document.engine.initialized = true;
         document.engine.exposure = default_renderer_exposure("tonemap", "aa");
@@ -2488,18 +2447,19 @@ mod tests {
                 .apply_to(&mut document);
             let mut runtime = Runtime::from_document(&document, &registry).unwrap();
             runtime.apply_project_settings(1.5).unwrap();
-            let mut context = ScriptContext::new(0.0, 0.1, runtime.objects().unwrap());
-            runtime.fill_script_context(&mut context);
+            let objects = runtime
+                .objects()
+                .unwrap()
+                .iter()
+                .map(|object| object.id)
+                .collect();
+            let resolved = resolved_properties(&document, &registry, &objects);
             assert_eq!(
-                context.component_property(1, "game.motion", "game.motion.speed"),
-                Some(&json!(1.0))
+                resolved.components[&1]["game.motion"]["game.motion.speed"],
+                json!(1.0)
             );
-            assert!(
-                context
-                    .component_property(2, "game.motion", "game.motion.speed")
-                    .is_none()
-            );
-            assert_eq!(context.parameter("exposure"), Some(&json!(1.0)));
+            assert!(!resolved.components.contains_key(&2));
+            assert_eq!(resolved_parameters(&document)["exposure"], json!(1.0));
             let before = runtime.objects().unwrap();
             assert!(
                 runtime
@@ -2527,10 +2487,9 @@ mod tests {
                 .unwrap()
                 .insert("game.motion.speed".into(), json!(2.0));
             runtime.set_properties(properties).unwrap();
-            runtime.fill_script_context(&mut context);
             assert_eq!(
-                context.component_property(1, "game.motion", "game.motion.speed"),
-                Some(&json!(2.0))
+                runtime.properties().active.components[&1]["game.motion"]["game.motion.speed"],
+                json!(2.0)
             );
             let mut invalid = runtime.properties().clone();
             invalid.active.components.insert(
@@ -2545,27 +2504,12 @@ mod tests {
     }
 
     #[test]
-    fn project_architecture_is_locked_but_cosmetic_changes_and_gameplay_source_are_allowed() {
+    fn project_architecture_is_locked_but_cosmetic_changes_are_allowed() {
         let registry = ModuleRegistry::builtin();
-        let mut baseline = demo_document(WorldKind::Objects);
-        baseline.root.nodes.push(crate::make_node(
-            "update",
-            crate::builtin_contracts::SCRIPT_UPDATE_ID,
-            "Gameplay",
-            [0.0, 0.0],
-            json!({"source_id":"update"}),
-        ));
-        baseline.custom_sources.insert(
-            "update".into(),
-            "fn update(ctx:&mut ScriptContext){}".into(),
-        );
+        let baseline = demo_document(WorldKind::Objects);
         let mut candidate = baseline.clone();
         candidate.root.nodes[0].position = [50.0, 50.0];
         candidate.root.nodes[0].label = "New label".into();
-        candidate.custom_sources.insert(
-            "update".into(),
-            "fn update(ctx:&mut ScriptContext){ctx.remove(1);}".into(),
-        );
         validate_project_edit(&candidate, &baseline, &registry).unwrap();
         let cosmetic = candidate.clone();
         candidate
@@ -2591,10 +2535,9 @@ mod tests {
         candidate.root.nodes[0].module = "world.ecs".into();
         assert!(validate_project_edit(&candidate, &baseline, &registry).is_err());
         candidate = baseline.clone();
-        candidate.custom_sources.insert(
-            "speed".into(),
-            "fn speed(time:f64,base:f64)->f64{0.0}".into(),
-        );
+        candidate
+            .shader_sources
+            .insert("shader".into(), "changed HLSL".into());
         assert!(validate_project_edit(&candidate, &baseline, &registry).is_err());
         let mut legacy = serde_json::to_value(demo_document(WorldKind::Objects)).unwrap();
         for field in ["engine", "project", "properties"] {

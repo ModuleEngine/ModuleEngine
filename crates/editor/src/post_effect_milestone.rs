@@ -13,8 +13,7 @@ use std::{fs, path::Path};
 pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     let legacy = project::read(source)?;
     let distribution = distribution::detect(source, &legacy, None)?;
-    let backend = &distribution.package_root;
-    let compiler = distribution.compile_root()?;
+    let backend = &distribution.native_root()?;
     let fixtures = backend.join("examples/modular-post-effect/passes");
     fs::create_dir(output).map_err(|error| error.to_string())?;
     let output = output.canonicalize().map_err(|error| error.to_string())?;
@@ -35,19 +34,12 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &demo,
         backend,
-        &compiler,
         &output.join("legacy-reopened.png"),
     )?;
     install(&fixtures, &demo, &a)?;
     editor.replace_post_effect_package(EFFECT, &a)?;
     save(&mut editor)?;
-    let a_frame = capture(
-        &editor.document,
-        &demo,
-        backend,
-        &compiler,
-        &output.join("a.png"),
-    )?;
+    let a_frame = capture(&editor.document, &demo, backend, &output.join("a.png"))?;
     if a_frame != round_trip {
         return Err("Package A differs from the legacy inline reference".into());
     }
@@ -57,7 +49,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     let delivery = Delivery {
         author: &author,
         backend,
-        compiler: &compiler,
         output: &output,
     };
     let author_path = author.join("project.json");
@@ -72,13 +63,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     }
     editor.replace_post_effect_package(EFFECT, &b1)?;
     check_graph(&original, &editor.document, &b1)?;
-    let b1_frame = capture(
-        &editor.document,
-        &author,
-        backend,
-        &compiler,
-        &output.join("b-v1.png"),
-    )?;
+    let b1_frame = capture(&editor.document, &author, backend, &output.join("b-v1.png"))?;
     if b1_frame == a_frame {
         return Err("The selected B v1 did not change the Game frame".into());
     }
@@ -103,7 +88,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &author,
         backend,
-        &compiler,
         &output.join("a-restored.png"),
     )?;
     if a_restored != a_frame {
@@ -130,7 +114,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &author,
         backend,
-        &compiler,
         &output.join("b-v1-reopened.png"),
     )? != b1_frame
     {
@@ -142,13 +125,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     drop(editor);
     let mut editor = open(&author_path, &personal)?;
     check_graph(&original, &editor.document, &b2)?;
-    let b2_frame = capture(
-        &editor.document,
-        &author,
-        backend,
-        &compiler,
-        &output.join("b-v2.png"),
-    )?;
+    let b2_frame = capture(&editor.document, &author, backend, &output.join("b-v2.png"))?;
     if b2_frame == b1_frame || b2_frame == a_frame {
         return Err("B v2 must produce a distinct frame".into());
     }
@@ -165,7 +142,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &editor.document,
         &author,
         backend,
-        &compiler,
         &output.join("b-v1-rollback.png"),
     )? != b1_frame
     {
@@ -227,7 +203,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         &reopened,
         &author,
         backend,
-        &compiler,
         &output.join("b-v1-after-refusal.png"),
     )?;
     if after != b1_frame {
@@ -267,7 +242,6 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
 struct Delivery<'a> {
     author: &'a Path,
     backend: &'a Path,
-    compiler: &'a Path,
     output: &'a Path,
 }
 
@@ -284,7 +258,6 @@ impl Delivery<'_> {
             document,
             self.author,
             self.backend,
-            self.compiler,
             &self.output.join(package_dir),
         )?;
         let sealed = game_package::validate_package(&package)?;
@@ -315,13 +288,27 @@ impl Delivery<'_> {
             .join("effect.hlsl");
         let expected_source =
             fs::read_to_string(&shader_path).map_err(|error| error.to_string())?;
-        if sealed.shader_sources.len() != 1
-            || sealed.shader_sources.get(source_id) != Some(&expected_source)
+        if document.shader_sources.get(source_id) != Some(&expected_source)
+            || !sealed.shader_sources.is_empty()
         {
             return Err(format!(
-                "{selected}: the fixture must ship only the selected HLSL"
+                "{selected}: keep HLSL only in the authored project"
             ));
         }
+        let catalog: serde_json::Value = serde_json::from_slice(
+            &fs::read(package.join("spirv.json")).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        let program = catalog["bindings"]
+            .as_array()
+            .and_then(|items| {
+                items.iter().find(|binding| {
+                    binding["id"]["source_id"] == source_id
+                        && binding["id"]["variant"] == "compatibility"
+                })
+            })
+            .and_then(|binding| binding["artifact"].as_str())
+            .ok_or_else(|| format!("{selected}: missing compiled post-effect variant"))?;
 
         let evidence = self.output.join(evidence_dir);
         let mut proof = verify_player(&package, &evidence)?;
@@ -337,11 +324,101 @@ impl Delivery<'_> {
                 "{selected}: standalone Player must use the inventoried binary and match the Game frame"
             ));
         }
+        if package_dir == "player-b-v1" {
+            proof["shader_refusals"] = rejected_artifacts(&package, &evidence, program)?;
+        }
+        proof["spirv_manifest_sha256"] = json!(hash_file(&package.join("spirv.json"))?);
         proof["package"] = json!({"id": selected.id, "version": selected.version});
         proof["shader_sha256"] = json!(hash_file(&shader_path)?);
         proof["sealed_project_sha256"] = json!(hash_file(&package.join("project.json"))?);
         Ok(proof)
     }
+}
+
+// Exercise the actual standalone binary against a disposable copy. The second
+// failure deliberately has an updated outer inventory, testing the catalog's
+// independent artifact binding rather than repeating the first check.
+fn rejected_artifacts(
+    package: &Path,
+    output: &Path,
+    shader: &str,
+) -> Result<serde_json::Value, String> {
+    use module_engine_player::package::{PLAYER_EXECUTABLE, PlayerManifest};
+    let scratch = module_engine_jobs::TestArtifactGuard::new(output, "damaged-shader")?;
+    let root = scratch.path();
+    let descriptor = "player.json";
+    let mut inventory: PlayerManifest = serde_json::from_slice(
+        &fs::read(package.join(descriptor)).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    let selected = format!(".spirv/{shader}.spv");
+    if !inventory.files.contains_key(&selected) {
+        return Err("Selected SPIR-V has no inventory record".into());
+    }
+    for name in inventory
+        .files
+        .keys()
+        .map(String::as_str)
+        .chain([descriptor])
+    {
+        if name == selected {
+            continue;
+        }
+        let source = module_engine_project::resolve_relative(package, name)?;
+        let target = root.join(module_engine_project::normalize_relative(name)?);
+        fs::create_dir_all(target.parent().ok_or("Missing copy directory")?)
+            .map_err(|error| error.to_string())?;
+        fs::copy(source, target).map_err(|error| error.to_string())?;
+    }
+    let check = |expected: &str| -> Result<String, String> {
+        let result = std::process::Command::new(root.join(PLAYER_EXECUTABLE))
+            .args(["--verify-package"])
+            .arg(root)
+            .current_dir(root)
+            .env_remove("PATH")
+            .env_remove("MODULE_ENGINE_RESOURCE_ROOT")
+            .env("MODULE_ENGINE_DXC", root.join("unavailable-dxc"))
+            .output()
+            .map_err(|error| error.to_string())?;
+        let diagnostic = String::from_utf8_lossy(&result.stderr).trim().to_owned();
+        if result.status.success()
+            || !diagnostic.contains(expected)
+            || !diagnostic.contains("re-export")
+            || root.join(".work").exists()
+        {
+            return Err(format!(
+                "Expected an isolated rejection of {expected}, received {diagnostic}"
+            ));
+        }
+        Ok(diagnostic)
+    };
+    let missing = check(&selected)?;
+    let path = root.join(&selected);
+    let mut bytes = fs::read(package.join(&selected)).map_err(|error| error.to_string())?;
+    *bytes.last_mut().ok_or("Empty SPIR-V")? ^= 1;
+    fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    inventory.files.insert(selected.clone(), hash_file(&path)?);
+    fs::write(
+        root.join(descriptor),
+        serde_json::to_vec_pretty(&inventory).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    let changed = check(&selected)?;
+    let source = package.join(&selected);
+    fs::copy(&source, &path).map_err(|error| error.to_string())?;
+    inventory
+        .files
+        .insert(selected.clone(), hash_file(&source)?);
+    inventory.files.remove("spirv.json");
+    fs::write(
+        root.join(descriptor),
+        serde_json::to_vec_pretty(&inventory).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    let missing_catalog_entry = check("spirv.json")?;
+    Ok(
+        json!({"missing_artifact":missing,"changed_artifact":changed,"unlisted_manifest":missing_catalog_entry}),
+    )
 }
 
 fn install_fixture(author: &Path, key: &PackageId, abi: &str, source: &str) -> Result<(), String> {
@@ -448,14 +525,12 @@ fn capture(
     document: &GraphDocument,
     root: &Path,
     backend: &Path,
-    compiler: &Path,
     path: &Path,
 ) -> Result<String, String> {
     let mut host = game_host::new_at(
         document.clone(),
         root,
         backend,
-        Some(compiler),
         game_host::world_kind(document)?,
     )?;
     for _ in 0..TICK {

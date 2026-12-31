@@ -2,22 +2,18 @@
 
 use crate::host::connected_renderer as registered_renderer;
 use crate::{
-    authoring::{PreviewBuilder, Scripts},
-    canvas::{self, CanvasAction, CanvasEdge, CanvasNode, CanvasPort, CanvasState},
+    authoring::PreviewBuilder,
+    canvas::{self, CanvasAction, CanvasNode, CanvasPort, CanvasState},
     host, project,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use module_engine_core::{
-    Camera, ControlCommand, Graph, GraphDocument, ModuleRegistry, ModuleRole, Runtime, ScriptMode,
-    Severity, WorldKind, make_edge, make_node, node_ports, validate_graph,
-};
-use module_engine_custom::{
-    CodeNodeKind, CommandNodeKind, CommandProgram, CustomProgram, demo_source,
+    Camera, ControlCommand, Graph, GraphDocument, ModuleRegistry, ModuleRole, Runtime, Severity,
+    WorldKind, make_edge, make_node, node_ports, validate_graph,
 };
 use module_engine_project::{
     CheckpointStore, ConflictChoice, MergeResult, SnapshotHistory, diff_documents, merge_documents,
 };
-use module_engine_script::ScriptKind;
 use module_engine_vulkan::PassRole;
 #[cfg(test)]
 use module_engine_vulkan::RenderPath;
@@ -89,17 +85,9 @@ use panes::PaneMemory;
 enum Tab {
     Graph,
     File,
-    Custom,
     Shader,
     History,
 }
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-enum CustomView {
-    Text,
-    Graph,
-    Both,
-}
-
 struct SceneGesture {
     before: GraphDocument,
     scene: String,
@@ -126,16 +114,8 @@ pub struct Editor {
     dirty: bool,
     path: String,
     tab: Tab,
-    custom_view: CustomView,
     graph_path: Vec<usize>,
     graph_canvas: CanvasState,
-    code_canvas: CanvasState,
-    current_source: String,
-    program: Option<CustomProgram>,
-    command_program: Option<CommandProgram>,
-    source_error: Option<String>,
-    state_migration: String,
-    code_positions: BTreeMap<String, [f32; 2]>,
     json_draft: String,
     json_dirty: bool,
     json_revision: u64,
@@ -152,9 +132,7 @@ pub struct Editor {
     last_render: f64,
     last_tick: f64,
     stats: String,
-    scripts: Scripts,
     preview_builder: PreviewBuilder,
-    rust_edits: BTreeMap<String, f64>,
     current_shader: String,
     history: SnapshotHistory,
     history_dirty: bool,
@@ -186,7 +164,7 @@ pub struct Editor {
     authored_object_ids: std::collections::BTreeSet<u64>,
     diagnostic_personal_root: Option<PathBuf>,
     #[cfg(test)]
-    test_personal_settings: module_engine_script::TestArtifactGuard,
+    test_personal_settings: module_engine_jobs::TestArtifactGuard,
     personal_dirty: bool,
     personal_save_time: f64,
     last_ui_frame: Option<u64>,
@@ -262,26 +240,6 @@ impl Editor {
         )
     }
 
-    pub fn show_custom(&mut self) {
-        self.reveal_editor(EditorType::RustCustom);
-        self.tab = Tab::Custom;
-        self.custom_view = CustomView::Both;
-        self.code_canvas.zoom = 0.55;
-        if let Some(source) = self
-            .document
-            .root
-            .nodes
-            .iter()
-            .find(|n| self.registry.script_mode(&n.module) == Some(ScriptMode::Update))
-            .and_then(|n| n.params.get("source_id"))
-            .and_then(serde_json::Value::as_str)
-        {
-            self.current_source = source.into();
-            self.parse_custom();
-            self.restore_code_positions();
-        }
-        self.seed_capture_pane();
-    }
     #[cfg(feature = "verification")]
     pub fn show_verification_view(&mut self, view: &str) -> Result<(), String> {
         if let Some(label) = view.strip_prefix("pane:") {
@@ -430,7 +388,6 @@ impl Editor {
                     .unwrap_or_default();
             }
             "history" => self.tab = Tab::History,
-            "custom" => self.show_custom(),
             _ => {}
         }
         self.seed_capture_pane();
@@ -534,7 +491,7 @@ impl Editor {
             .map(|p| host::registry_at(&p.package_root))
             .unwrap_or_else(host::registry)
         {
-            Ok(registry) => (registry, "Ready. Edit the graph or open Custom.".into()),
+            Ok(registry) => (registry, "Ready. Edit the graph.".into()),
             Err(error) => (
                 ModuleRegistry::builtin(),
                 format!("Module registration error: {error}"),
@@ -542,13 +499,6 @@ impl Editor {
         };
         let history = SnapshotHistory::new(document.clone(), 200);
         let policy_baseline = document.clone();
-        let scripts = match &distribution {
-            Some(profile) => match profile.compile_root() {
-                Ok(root) => Scripts::with_root(root),
-                Err(error) => Scripts::disabled(error),
-            },
-            None => Scripts::disabled("Distribution/source manifest unavailable".into()),
-        };
         let source_files = module_engine_project::ProjectFileState::observe(&path, &document);
         let mut editor = Self {
             overview: Default::default(),
@@ -575,16 +525,8 @@ impl Editor {
             dirty: false,
             path: path.to_string_lossy().into(),
             tab: Tab::Graph,
-            custom_view: CustomView::Both,
             graph_path: vec![],
             graph_canvas: canvas,
-            code_canvas: CanvasState::new("rust-graph"),
-            current_source: "speed".into(),
-            program: None,
-            command_program: None,
-            source_error: None,
-            state_migration: "{}".into(),
-            code_positions: BTreeMap::new(),
             json_dirty: false,
             json_revision: 0,
             #[cfg(test)]
@@ -599,13 +541,11 @@ impl Editor {
             last_render: -1.,
             last_tick: 0.,
             stats: String::new(),
-            scripts,
             preview_builder: {
                 let mut builder = PreviewBuilder::new();
                 builder.set_presentation_target(bridge.as_ref().map(|bridge| bridge.target()));
                 builder
             },
-            rust_edits: BTreeMap::new(),
             current_shader: String::new(),
             history,
             history_dirty: false,
@@ -637,7 +577,7 @@ impl Editor {
             authored_object_ids: std::collections::BTreeSet::new(),
             diagnostic_personal_root,
             #[cfg(test)]
-            test_personal_settings: module_engine_script::TestArtifactGuard::new(
+            test_personal_settings: module_engine_jobs::TestArtifactGuard::new(
                 &std::env::temp_dir().join("module-engine-editor-settings"),
                 "editor-personal-settings",
             )
@@ -704,16 +644,8 @@ impl Editor {
         #[cfg(feature = "verification")]
         editor.v050_observe_startup("after-authoring-tools");
         editor.load_personal_layouts();
-        if let Err(error) = editor.scripts.set_asset_root(&editor.project_asset_root()) {
-            editor.status = error;
-        }
         #[cfg(feature = "verification")]
         editor.v050_observe_startup("after-personal-layouts");
-        editor.parse_custom();
-        #[cfg(feature = "verification")]
-        editor.v050_observe_startup("after-parse-custom");
-        editor.restore_code_positions();
-        editor.compile_connected_scripts();
         if editor.document.game.is_some() {
             editor.playing = false;
         }
@@ -723,87 +655,6 @@ impl Editor {
         #[cfg(feature = "verification")]
         editor.v050_observe_startup("constructor-complete");
         editor
-    }
-
-    fn is_update_source(&self) -> bool {
-        self.is_update_id(&self.current_source)
-    }
-
-    fn is_game_source(&self, id: &str) -> bool {
-        self.document.game.as_ref().is_some_and(|game| {
-            crate::game_host::script_ids(game, &self.registry)
-                .iter()
-                .any(|source| source == id)
-        })
-    }
-
-    fn is_update_id(&self, id: &str) -> bool {
-        if self.document.game.as_ref().is_some_and(|g| {
-            crate::game_host::script_ids(g, &self.registry)
-                .iter()
-                .any(|s| s == id)
-        }) {
-            return true;
-        }
-        self.document.root.nodes.iter().any(|node| {
-            self.registry.script_mode(&node.module) == Some(ScriptMode::Update)
-                && node
-                    .params
-                    .get("source_id")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(id)
-        })
-    }
-
-    fn compile_connected_scripts(&mut self) {
-        let ids = self
-            .document
-            .root
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let kind = match self.registry.script_mode(&node.module)? {
-                    ScriptMode::Update => ScriptKind::Update,
-                    ScriptMode::Scalar => ScriptKind::Speed,
-                };
-                let id = node
-                    .params
-                    .get("source_id")
-                    .and_then(serde_json::Value::as_str)?;
-                Some((id.to_owned(), kind))
-            })
-            .collect::<Vec<_>>();
-        for (id, kind) in ids {
-            if let Some(source) = self.document.custom_sources.get(&id)
-                && (kind == ScriptKind::Update || self.scripts.has_active(&id))
-                && (self.scripts.active_source(&id) != Some(source.as_str())
-                    || !self.scripts.has_active_kind(&id, kind))
-            {
-                self.scripts.request(&id, source, kind);
-            }
-        }
-    }
-
-    fn set_custom_permission(
-        &mut self,
-        choice: crate::team_custom_consent::Choice,
-    ) -> Result<(), String> {
-        use crate::team_custom_consent::Choice;
-        let distribution = self
-            .distribution
-            .as_mut()
-            .ok_or("No Team project is open")?;
-        distribution.record_custom_consent(choice)?;
-        if choice == Choice::Deny {
-            self.status = "Custom Rust compilation is disabled for this Team project".into();
-            return Ok(());
-        }
-        let root = distribution.compile_root()?;
-        self.scripts = Scripts::with_root(root);
-        self.scripts.set_asset_root(&self.project_asset_root())?;
-        self.compile_connected_scripts();
-        self.status = "Custom Rust compilation is allowed for this Team project".into();
-        Ok(())
     }
 
     fn finish_released_graph_drag(&mut self, primary_down: bool) {
@@ -885,29 +736,9 @@ impl Editor {
         self.graph_path.clear();
         self.graph_canvas.selected = None;
         self.graph_canvas.pending = None;
-        self.code_canvas.selected = None;
-        self.code_canvas.pending = None;
-        self.program = None;
-        self.command_program = None;
         self.json_dirty = false;
         self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
-        if !self
-            .document
-            .custom_sources
-            .contains_key(&self.current_source)
-        {
-            self.current_source = self
-                .document
-                .custom_sources
-                .keys()
-                .next()
-                .cloned()
-                .unwrap_or_default();
-        }
-        self.parse_custom();
-        self.restore_code_positions();
         self.rebuild();
-        self.compile_connected_scripts();
         self.dirty = true;
     }
 
@@ -1035,7 +866,6 @@ impl Editor {
     }
 
     fn poll_candidates(&mut self) {
-        self.scripts.poll(&self.document, &self.registry);
         if let Err(error) = self.poll_graph_apply() {
             self.reject_graph_apply(error);
         }
@@ -1108,43 +938,6 @@ impl Editor {
             && self.last_tick - self.history_edit_time > 0.45
         {
             self.flush_history();
-        }
-        let ready = self
-            .rust_edits
-            .iter()
-            .filter(|(_, time)| self.last_tick - **time > 0.65)
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in ready {
-            self.rust_edits.remove(&id);
-            if self.is_game_source(&id)
-                && !self.document.root.nodes.iter().any(|node| {
-                    self.registry.script_mode(&node.module).is_some()
-                        && node
-                            .params
-                            .get("source_id")
-                            .and_then(serde_json::Value::as_str)
-                            == Some(id.as_str())
-                })
-            {
-                // Game instances use explicit Apply and their own host/state.
-                // Do not start a second, invisible legacy preview compilation.
-                continue;
-            }
-            if let Some(source) = self.document.custom_sources.get(&id) {
-                let update = self.is_update_id(&id);
-                if update || self.scripts.has_active(&id) {
-                    self.scripts.request(
-                        &id,
-                        source,
-                        if update {
-                            ScriptKind::Update
-                        } else {
-                            ScriptKind::Speed
-                        },
-                    );
-                }
-            }
         }
     }
 
@@ -1263,151 +1056,6 @@ impl Editor {
         self.last_render = -1.;
     }
 
-    fn parse_custom(&mut self) {
-        self.code_canvas.pending = None;
-        if let Some(source) = self.document.custom_sources.get(&self.current_source) {
-            if self.is_update_source() {
-                match CommandProgram::parse(source) {
-                    Ok(program) => {
-                        self.command_program = Some(program);
-                        self.program = None;
-                        self.source_error = None
-                    }
-                    Err(error) => {
-                        self.source_error = Some(error.to_string());
-                    }
-                }
-                return;
-            }
-            self.command_program = None;
-            match CustomProgram::parse(source) {
-                Ok(program) => {
-                    self.program = Some(program);
-                    self.source_error = None;
-                }
-                Err(error) => {
-                    self.source_error = Some(error.to_string());
-                }
-            }
-        } else {
-            self.source_error = Some("Custom source is missing".into());
-            self.program = None;
-            self.command_program = None;
-        }
-    }
-
-    fn code_layout_keys(&self) -> BTreeMap<String, String> {
-        if let Some(program) = &self.command_program {
-            return crate::layout::signatures(
-                program
-                    .nodes()
-                    .iter()
-                    .map(|n| {
-                        (
-                            n.id.clone(),
-                            serde_json::to_value(&n.kind).expect("serializable node"),
-                        )
-                    })
-                    .collect(),
-                program.edges(),
-            );
-        }
-        self.program
-            .as_ref()
-            .map(|program| {
-                crate::layout::signatures(
-                    program
-                        .nodes()
-                        .iter()
-                        .map(|n| {
-                            (
-                                n.id.clone(),
-                                serde_json::to_value(&n.kind).expect("serializable node"),
-                            )
-                        })
-                        .collect(),
-                    program.edges(),
-                )
-            })
-            .unwrap_or_default()
-    }
-
-    fn persist_code_positions(&mut self) {
-        fn visit(
-            graph: &mut Graph,
-            key: &str,
-            value: &serde_json::Value,
-            keys: &serde_json::Value,
-            registry: &ModuleRegistry,
-        ) {
-            for node in &mut graph.nodes {
-                if registry.script_mode(&node.module).is_some()
-                    && node
-                        .params
-                        .get("source_id")
-                        .and_then(serde_json::Value::as_str)
-                        == Some(key)
-                {
-                    node.params["code_layout"] = value.clone();
-                    node.params["code_layout_keys"] = keys.clone();
-                }
-                if let Some(inner) = &mut node.subgraph {
-                    visit(inner, key, value, keys, registry);
-                }
-            }
-        }
-        if let Ok(value) = serde_json::to_value(&self.code_positions) {
-            let keys = serde_json::to_value(self.code_layout_keys()).expect("serializable layout");
-            visit(
-                &mut self.document.root,
-                &self.current_source,
-                &value,
-                &keys,
-                &self.registry,
-            );
-        }
-    }
-
-    fn restore_code_positions(&mut self) {
-        fn find(
-            graph: &Graph,
-            key: &str,
-            registry: &ModuleRegistry,
-        ) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
-            for node in &graph.nodes {
-                if registry.script_mode(&node.module).is_some()
-                    && node
-                        .params
-                        .get("source_id")
-                        .and_then(serde_json::Value::as_str)
-                        == Some(key)
-                {
-                    return node
-                        .params
-                        .get("code_layout")
-                        .cloned()
-                        .map(|v| (v, node.params.get("code_layout_keys").cloned()));
-                }
-                if let Some(inner) = &node.subgraph
-                    && let Some(value) = find(inner, key, registry)
-                {
-                    return Some(value);
-                }
-            }
-            None
-        }
-        self.code_positions = find(&self.document.root, &self.current_source, &self.registry)
-            .map(|(positions, keys)| {
-                let positions = serde_json::from_value::<BTreeMap<String, [f32; 2]>>(positions)
-                    .unwrap_or_default();
-                let keys =
-                    keys.and_then(|v| serde_json::from_value::<BTreeMap<String, String>>(v).ok());
-                keys.map(|keys| crate::layout::remap(&positions, &keys, &self.code_layout_keys()))
-                    .unwrap_or(positions)
-            })
-            .unwrap_or_default();
-    }
-
     fn parse_document_draft(&self) -> Result<GraphDocument, String> {
         let value = module_engine_project::parse_authored_json(&self.json_draft)?;
         serde_json::from_value(value).map_err(|error| error.to_string())
@@ -1441,6 +1089,7 @@ impl Editor {
     }
 
     fn validate_file_bindings(&self, candidate: &GraphDocument) -> Result<(), String> {
+        module_engine_core::validate_native_only_document(candidate)?;
         let changed_graph = candidate.root != self.document.root;
         if changed_graph {
             self.registry
@@ -1471,24 +1120,6 @@ impl Editor {
                     })?;
             }
         }
-        if (changed_graph || candidate.custom_sources != self.document.custom_sources)
-            && let Some(error) =
-                module_engine_core::root_script_binding_errors(candidate, &self.registry)
-                    .into_iter()
-                    .next()
-        {
-            return Err(error.message);
-        }
-        if let Some(game) = &candidate.game {
-            crate::game_ui::validate_update_sources(
-                &game.execution,
-                &self.registry,
-                &candidate.custom_sources,
-            )
-            .map_err(|error| {
-                format!("{}: {error}", module_engine_script::SCRIPT_RUNTIME_CONTRACT)
-            })?;
-        }
         self.validate_candidate(candidate, self.can_author_engine())?;
         if candidate.engine_profile.is_some() || self.document.engine_profile.is_some() {
             let backend = self
@@ -1504,9 +1135,7 @@ impl Editor {
     /// Install a validated candidate after explicit Apply or successful Save As.
     /// Preparing or cancelling a file dialog must never call this state boundary.
     fn apply_validated_json(&mut self, document: GraphDocument) {
-        if document.game != self.document.game
-            || document.custom_sources != self.document.custom_sources
-        {
+        if document.game != self.document.game {
             self.game_workbench.stop();
             if document.game.is_some() {
                 self.playing = false;
@@ -1519,15 +1148,8 @@ impl Editor {
         self.graph_path.clear();
         self.graph_canvas.selected = None;
         self.graph_canvas.pending = None;
-        self.code_canvas.selected = None;
-        self.program = None;
-        self.command_program = None;
         self.json_dirty = false;
-        self.code_positions.clear();
         self.changed(true);
-        self.parse_custom();
-        self.restore_code_positions();
-        self.compile_connected_scripts();
     }
 
     fn save(&mut self) -> bool {
@@ -1635,14 +1257,6 @@ impl Editor {
                 self.source_files = Ok(source_files);
                 self.scene_source_ui = Default::default();
                 self.load_personal_layouts();
-                self.scripts = match self.distribution.as_ref().map(|p| p.compile_root()) {
-                    Some(Ok(root)) => Scripts::with_root(root),
-                    Some(Err(error)) => Scripts::disabled(error),
-                    None => Scripts::disabled("Distribution unavailable".into()),
-                };
-                if let Err(error) = self.scripts.set_asset_root(&self.project_asset_root()) {
-                    self.status = error;
-                }
                 self.preview_builder = PreviewBuilder::new();
                 self.preview_builder.set_presentation_target(
                     self.gpu_bridge.as_ref().map(|bridge| bridge.target()),
@@ -1650,36 +1264,15 @@ impl Editor {
                 self.runtime = None;
                 self.authored_object_ids.clear();
                 self.time = 0.;
-                self.rust_edits.clear();
                 self.graph_path.clear();
                 self.graph_canvas.selected = None;
                 self.graph_canvas.pending = None;
-                self.code_canvas.selected = None;
-                self.program = None;
-                self.command_program = None;
-                self.code_positions.clear();
                 self.json_dirty = false;
                 self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
-                if !self
-                    .document
-                    .custom_sources
-                    .contains_key(&self.current_source)
-                {
-                    self.current_source = self
-                        .document
-                        .custom_sources
-                        .keys()
-                        .next()
-                        .cloned()
-                        .unwrap_or_default();
-                }
                 self.rebuild();
-                self.parse_custom();
-                self.restore_code_positions();
                 self.dirty = false;
                 self.history = SnapshotHistory::new(self.document.clone(), 200);
                 self.history_dirty = false;
-                self.compile_connected_scripts();
                 self.adopt_module_tool_document();
                 self.status = format!("Opened: {}", self.path);
                 true
@@ -1807,7 +1400,6 @@ impl Editor {
             .descriptor(module)
             .map(|d| d.label.clone())
             .unwrap_or_else(|| module.into());
-        let script_mode = self.registry.script_mode(module);
         let pass_role = stock_pass_role(&self.registry, module);
         let params = match module {
             _ if self.registry.has_role(module, ModuleRole::ScalarValue) => {
@@ -1821,9 +1413,6 @@ impl Editor {
             }
             _ if pass_role == Some(PassRole::SpatialAntialiasing) => {
                 serde_json::json!({"enabled":true})
-            }
-            _ if script_mode.is_some() => {
-                serde_json::json!({"source_id":unused_source_id(&self.document.custom_sources, &format!("custom_{id}"))})
             }
             _ if self
                 .registry
@@ -1891,16 +1480,6 @@ impl Editor {
             .renderer_adapter(module)
             .and_then(|adapter| adapter.default_graph())
             .map(Box::new);
-        if script_mode == Some(ScriptMode::Scalar) {
-            let key = node.params["source_id"].as_str().unwrap().to_owned();
-            self.document.custom_sources.insert(key, demo_source());
-        }
-        if script_mode == Some(ScriptMode::Update) {
-            let key = node.params["source_id"].as_str().unwrap().to_owned();
-            self.document
-                .custom_sources
-                .insert(key, module_engine_script::command_demo_source());
-        }
         if self
             .registry
             .has_role(module, ModuleRole::ShaderManifestPorts)
@@ -1957,7 +1536,6 @@ impl Editor {
                         })
                         .collect(),
                     expandable: node.subgraph.is_some()
-                        || self.registry.script_mode(&node.module).is_some()
                         || self
                             .registry
                             .has_role(&node.module, ModuleRole::ShaderManifestPorts),
@@ -2006,23 +1584,6 @@ impl Editor {
                             self.graph_canvas.home();
                             self.graph_canvas.zoom = if gpu { 1. } else { 0.9 };
                             self.graph_canvas.selected = None;
-                        } else if self.registry.script_mode(&node.module).is_some()
-                            && let Some(source) = node
-                                .params
-                                .get("source_id")
-                                .and_then(serde_json::Value::as_str)
-                        {
-                            let next = source.to_owned();
-                            if self.current_source != next {
-                                self.program = None;
-                                self.command_program = None;
-                                self.code_canvas.selected = None;
-                                self.code_positions.clear();
-                            }
-                            self.current_source = next;
-                            self.tab = Tab::Custom;
-                            self.parse_custom();
-                            self.restore_code_positions();
                         } else if self
                             .registry
                             .has_role(&node.module, ModuleRole::ShaderManifestPorts)
@@ -2091,192 +1652,6 @@ impl Editor {
         }
     }
 
-    fn code_nodes(&self) -> Vec<CanvasNode> {
-        if let Some(program) = &self.command_program {
-            return program
-                .nodes()
-                .iter()
-                .map(|node| CanvasNode {
-                    id: node.id.clone(),
-                    label: node.label.clone(),
-                    subtitle: match &node.kind {
-                        CommandNodeKind::WorldCommand { .. } => "world command",
-                        CommandNodeKind::RenderCommand { .. } => "render command",
-                        CommandNodeKind::Number { .. } => "Rust numeric literal",
-                        CommandNodeKind::Text { .. } => "Rust string",
-                        CommandNodeKind::Boolean { .. } => "Rust bool",
-                        CommandNodeKind::Opaque { .. } => "Rust fragment (text)",
-                    }
-                    .into(),
-                    position: self
-                        .code_positions
-                        .get(&node.id)
-                        .copied()
-                        .unwrap_or(node.position),
-                    inputs: program
-                        .node_input_types(&node.id)
-                        .iter()
-                        .enumerate()
-                        .map(|(index, kind)| CanvasPort {
-                            name: index.to_string(),
-                            data_type: kind.clone(),
-                        })
-                        .collect(),
-                    outputs: program
-                        .node_output_type(&node.id)
-                        .map(|kind| {
-                            vec![CanvasPort {
-                                name: "value".into(),
-                                data_type: kind.into(),
-                            }]
-                        })
-                        .unwrap_or_default(),
-                    expandable: false,
-                    opaque: matches!(node.kind, CommandNodeKind::Opaque { .. }),
-                })
-                .collect();
-        }
-        let Some(program) = &self.program else {
-            return vec![];
-        };
-        program
-            .nodes()
-            .iter()
-            .map(|node| {
-                let count = match node.kind {
-                    CodeNodeKind::Input { .. } | CodeNodeKind::Number { .. } => 0,
-                    CodeNodeKind::Binary { .. } => 2,
-                    CodeNodeKind::Output => 1,
-                    _ => program
-                        .edges()
-                        .iter()
-                        .filter(|e| e.to == node.id)
-                        .map(|e| e.input + 1)
-                        .max()
-                        .unwrap_or(0),
-                };
-                let data_type = if program.node_is_scalar(&node.id) {
-                    "f64"
-                } else {
-                    "UnknownRust"
-                };
-                CanvasNode {
-                    id: node.id.clone(),
-                    label: node.label.clone(),
-                    subtitle: match &node.kind {
-                        CodeNodeKind::Input { .. } => "input: f64",
-                        CodeNodeKind::Number { .. } => "literal: f64",
-                        CodeNodeKind::Binary { .. } => "Rust arithmetic",
-                        CodeNodeKind::Call { .. } => "Rust call",
-                        CodeNodeKind::Output => "return: f64",
-                        CodeNodeKind::Opaque { .. } => "Rust fragment (text)",
-                    }
-                    .into(),
-                    position: self
-                        .code_positions
-                        .get(&node.id)
-                        .copied()
-                        .unwrap_or([node.position[0] * 1.25, node.position[1] * 1.8]),
-                    inputs: (0..count)
-                        .map(|i| CanvasPort {
-                            name: i.to_string(),
-                            data_type: data_type.into(),
-                        })
-                        .collect(),
-                    outputs: if matches!(node.kind, CodeNodeKind::Output) {
-                        vec![]
-                    } else {
-                        vec![CanvasPort {
-                            name: "value".into(),
-                            data_type: data_type.into(),
-                        }]
-                    },
-                    expandable: false,
-                    opaque: matches!(node.kind, CodeNodeKind::Opaque { .. }),
-                }
-            })
-            .collect()
-    }
-
-    fn sync_program_source(&mut self, topology_changed: bool) {
-        if !self.can_edit_source(&self.current_source) {
-            return;
-        }
-        if let Some(program) = &self.command_program {
-            self.document
-                .custom_sources
-                .insert(self.current_source.clone(), program.source().into());
-            self.source_error = None;
-            self.rust_edits
-                .insert(self.current_source.clone(), self.last_tick);
-            self.changed(false);
-            return;
-        }
-        if let Some(program) = &self.program {
-            self.document
-                .custom_sources
-                .insert(self.current_source.clone(), program.source().into());
-            self.source_error = None;
-            if topology_changed {
-                self.code_canvas.selected = None;
-                self.code_canvas.pending = None;
-                self.restore_code_positions();
-                self.persist_code_positions();
-            }
-            self.changed(false);
-            self.rust_edits
-                .insert(self.current_source.clone(), self.last_tick);
-        }
-    }
-
-    fn code_actions(&mut self, actions: Vec<CanvasAction>) {
-        if !self.can_edit_source(&self.current_source) {
-            return;
-        }
-        if self.source_error.is_some() {
-            return;
-        }
-        for action in actions {
-            match action {
-                CanvasAction::Move(id, pos) => {
-                    self.code_positions.insert(id, pos);
-                    self.persist_code_positions();
-                    self.changed(false);
-                }
-                CanvasAction::Connect {
-                    from_node,
-                    to_node,
-                    to_port,
-                    ..
-                } => {
-                    if let Some(program) = &mut self.command_program {
-                        match program.connect(&from_node, &to_node, to_port.parse().unwrap_or(0)) {
-                            Ok(()) => {
-                                self.sync_program_source(true);
-                                self.status = "Rust commands updated".into();
-                            }
-                            Err(error) => self.status = error.to_string(),
-                        }
-                        continue;
-                    }
-                    if let Some(program) = &mut self.program {
-                        match program.connect(&from_node, &to_node, to_port.parse().unwrap_or(0)) {
-                            Ok(()) => {
-                                self.sync_program_source(true);
-                                self.status = "Graph changed; Rust source updated.".into();
-                            }
-                            Err(error) => self.status = error.to_string(),
-                        }
-                    }
-                }
-                CanvasAction::DeleteEdge(_) => self.status =
-                    "Removing a Rust expression input requires a valid replacement in text mode."
-                        .into(),
-                _ => {}
-            }
-        }
-    }
-
     fn tick_simulation(&mut self, dt: f64) {
         if self.playing
             && let Err(error) = self.require_resolved_module_tools("Play")
@@ -2293,9 +1668,9 @@ impl Editor {
         // Game may already be open before Play. Refresh its stopped copy
         // from author data before graphics sync can accept that document.
         if (self.playing || self.game_workbench.has_game_host())
-            && let Err(error) = self.game_context().and_then(|(root, compile, kind)| {
+            && let Err(error) = self.game_context().and_then(|(root, native_root, kind)| {
                 self.game_workbench
-                    .ensure(&self.document, &root, compile.as_deref(), kind)
+                    .ensure(&self.document, &root, native_root.as_deref(), kind)
             })
         {
             self.game_preparation_error = Some((error.clone(), error.clone()));
@@ -2338,7 +1713,7 @@ impl Editor {
     }
 
     pub(super) fn game_scene_panel(&mut self, ui: &mut egui::Ui) {
-        let (root, compile, kind) = match self.game_context() {
+        let (root, native_root, kind) = match self.game_context() {
             Ok(context) => context,
             Err(error) => {
                 self.game_workbench.error = Some(error.clone());
@@ -2352,7 +1727,7 @@ impl Editor {
             ui,
             &mut self.document,
             &root,
-            compile.as_deref(),
+            native_root.as_deref(),
             kind,
             &mut self.playing,
         ) {
@@ -2375,7 +1750,7 @@ impl Editor {
             // changed the source after Game's local Play button was pressed.
             if let Err(error) =
                 self.game_workbench
-                    .ensure(&self.document, &root, compile.as_deref(), kind)
+                    .ensure(&self.document, &root, native_root.as_deref(), kind)
             {
                 self.runtime_error = Some(error);
                 self.playing = false;
@@ -2391,14 +1766,6 @@ impl Editor {
             return Err("Finish the current project edit before applying the graph draft".into());
         }
         self.validate_candidate(candidate, self.can_author_engine())?;
-        if let Some(distribution) = &self.distribution
-            && candidate
-                .game
-                .as_ref()
-                .is_some_and(|game| !crate::game_host::script_ids(game, &self.registry).is_empty())
-        {
-            distribution.check_custom_consent()?;
-        }
         Ok(())
     }
 
@@ -2461,9 +1828,6 @@ impl Editor {
         self.cancel_active_scene_gestures();
         self.playing = false;
         self.game_workbench.stop();
-        if let Err(error) = self.scripts.reset_game_states() {
-            self.status = error;
-        }
     }
 
     fn is_gpu_graph_scope(&self, path: &[usize]) -> bool {
@@ -2502,7 +1866,6 @@ impl Editor {
                 && !self.registry.is_renderer(module)
                 && !self.registry.has_role(module, ModuleRole::ViewportOutput)
                 && !self.registry.has_role(module, ModuleRole::SceneSource)
-                && self.registry.script_mode(module).is_none()
         }
     }
 
@@ -2820,272 +2183,6 @@ impl Editor {
         }
     }
 
-    fn custom_panel(&mut self, ui: &mut egui::Ui) {
-        let editable_sources = self
-            .document
-            .custom_sources
-            .keys()
-            .filter(|id| self.can_edit_source(id))
-            .cloned()
-            .collect::<Vec<_>>();
-        if editable_sources.is_empty() {
-            ui.heading("Custom / Rust");
-            ui.label("No editable Rust source in this project.");
-            ui.label(if self.can_author_engine() {
-                "Add Custom Rust or Custom update through the Module Blueprint context menu."
-            } else {
-                "Engine-owned sources require a matching Full source package. Project source rights are unchanged."
-            });
-            return;
-        }
-        if !editable_sources.contains(&self.current_source) {
-            self.current_source = editable_sources[0].clone();
-            self.program = None;
-            self.command_program = None;
-            self.code_canvas.selected = None;
-            self.parse_custom();
-            self.restore_code_positions();
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Custom / Rust");
-            let previous = self.current_source.clone();
-            egui::ComboBox::from_id_salt("source-choice")
-                .selected_text(&self.current_source)
-                .show_ui(ui, |ui| {
-                    for key in &editable_sources {
-                        ui.selectable_value(&mut self.current_source, key.clone(), key);
-                    }
-                });
-            if previous != self.current_source {
-                self.program = None;
-                self.command_program = None;
-                self.parse_custom();
-                self.restore_code_positions();
-                self.code_canvas.selected = None;
-            }
-            ui.separator();
-            ui.selectable_value(&mut self.custom_view, CustomView::Text, "Text");
-            ui.selectable_value(&mut self.custom_view, CustomView::Graph, "Graph");
-            ui.selectable_value(&mut self.custom_view, CustomView::Both, "Side by side");
-            if !self.is_game_source(&self.current_source)
-                && ui.button("Apply Rust").clicked()
-                && let Some(source) = self.document.custom_sources.get(&self.current_source)
-            {
-                self.scripts.request(
-                    &self.current_source,
-                    source,
-                    if self.is_update_source() {
-                        ScriptKind::Update
-                    } else {
-                        ScriptKind::Speed
-                    },
-                );
-            }
-            if !self.is_game_source(&self.current_source)
-                && self.scripts.has_rejected_candidate(&self.current_source)
-                && ui.button("Apply with state reset").clicked()
-            {
-                match self.scripts.apply_rejected_with_reset(&self.current_source) {
-                    Ok(()) => {
-                        self.status = "Rust applied; this Custom instance's state was reset".into()
-                    }
-                    Err(e) => self.status = e,
-                }
-            }
-        });
-        if self.is_game_source(&self.current_source) {
-            let compile = match self.game_context() {
-                Ok((root, compile, kind)) => {
-                    if let Err(error) =
-                        self.game_workbench
-                            .ensure(&self.document, &root, compile.as_deref(), kind)
-                    {
-                        ui.colored_label(Color32::LIGHT_RED, format!("Preparing Game: {error}"));
-                    }
-                    compile
-                }
-                Err(error) => {
-                    ui.colored_label(Color32::LIGHT_RED, format!("Preparing Game: {error}"));
-                    None
-                }
-            };
-            self.game_workbench.custom_editor_ui(
-                ui,
-                &self.current_source,
-                self.document
-                    .custom_sources
-                    .get(&self.current_source)
-                    .map(String::as_str),
-                compile.as_deref(),
-            );
-        } else {
-            if let Some(source) = self.scripts.rejected_source(&self.current_source) {
-                ui.collapsing("Incompatible candidate: retained source", |ui| {
-                    ui.label(source);
-                });
-            }
-            if self.scripts.has_rejected_candidate(&self.current_source) {
-                ui.collapsing("Explicit state migration (JSON)", |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.state_migration)
-                            .code_editor()
-                            .desired_rows(4),
-                    );
-                    if ui.button("Apply with this state").clicked() {
-                        match module_engine_project::parse_authored_json(&self.state_migration) {
-                            Ok(state) => match self
-                                .scripts
-                                .apply_rejected_with_migration(&self.current_source, state)
-                            {
-                                Ok(()) => {
-                                    self.status =
-                                        "Rust applied with explicitly provided state".into()
-                                }
-                                Err(e) => self.status = e,
-                            },
-                            Err(e) => self.status = e,
-                        }
-                    }
-                });
-            }
-            if self.scripts.pending(&self.current_source) {
-                ui.label(if self.scripts.has_active(&self.current_source) {
-                    "Compiling in the background. The previous version remains active."
-                } else {
-                    "Compiling in the background. Code will run after a successful build."
-                });
-            }
-            if let Some(error) = self.scripts.errors.get(&self.current_source) {
-                egui::CollapsingHeader::new("Rust compiler diagnostics")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.colored_label(Color32::from_rgb(246, 134, 130), error);
-                    });
-            }
-            if let Some(active) = self.scripts.active_source(&self.current_source) {
-                ui.label(
-                    if self
-                        .document
-                        .custom_sources
-                        .get(&self.current_source)
-                        .is_some_and(|s| s == active)
-                    {
-                        "Running the compiled version of the source"
-                    } else {
-                        "Source changed; running the previous compiled version"
-                    },
-                );
-            }
-        }
-        ui.label(
-            RichText::new(
-                "One source · the graph edits Rust · unsupported constructs remain as text",
-            )
-            .size(12.0)
-            .color(Color32::from_rgb(144, 161, 185)),
-        );
-        if let Some(error) = &self.source_error {
-            ui.colored_label(Color32::from_rgb(246, 134, 130), error);
-            ui.label("Visual parsing is unavailable; showing the last parsed graph. The Rust compiler validates the source separately.");
-        }
-        match self.custom_view {
-            CustomView::Text => self.code_text(ui),
-            CustomView::Graph => self.code_graph(ui),
-            CustomView::Both => {
-                let width = ui.available_width();
-                let height = ui.available_height();
-                ui.horizontal_top(|ui| {
-                    ui.scope_builder(
-                        egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
-                            ui.cursor().min,
-                            Vec2::new(width * 0.37, height),
-                        )),
-                        |ui| {
-                            ui.set_width(width * 0.37);
-                            self.code_text(ui);
-                        },
-                    );
-                    ui.separator();
-                    ui.scope_builder(
-                        egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
-                            ui.cursor().min,
-                            Vec2::new(width * 0.61, height),
-                        )),
-                        |ui| {
-                            ui.set_width(width * 0.61);
-                            self.code_graph(ui);
-                        },
-                    );
-                });
-            }
-        }
-    }
-
-    fn code_text(&mut self, ui: &mut egui::Ui) {
-        if !self.can_edit_source(&self.current_source) {
-            ui.label("This source is Engine-owned");
-            return;
-        }
-        let Some(source) = self.document.custom_sources.get_mut(&self.current_source) else {
-            ui.label("Add a Custom node to the graph.");
-            return;
-        };
-        let response = ui.add_sized(
-            ui.available_size(),
-            egui::TextEdit::multiline(source)
-                .font(egui::TextStyle::Monospace)
-                .code_editor()
-                .desired_width(f32::INFINITY),
-        );
-        if response.changed() {
-            self.parse_custom();
-            if self.source_error.is_none() {
-                self.code_canvas.selected = None;
-                self.restore_code_positions();
-                self.persist_code_positions();
-            }
-            self.changed(false);
-            self.rust_edits
-                .insert(self.current_source.clone(), self.last_tick);
-        }
-    }
-
-    fn code_graph(&mut self, ui: &mut egui::Ui) {
-        let nodes = self.code_nodes();
-        let mut edges = self
-            .program
-            .as_ref()
-            .map(|p| {
-                p.edges()
-                    .iter()
-                    .map(|e| CanvasEdge {
-                        from_node: e.from.clone(),
-                        from_port: "value".into(),
-                        to_node: e.to.clone(),
-                        to_port: e.input.to_string(),
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if let Some(program) = &self.command_program {
-            edges = program
-                .edges()
-                .iter()
-                .map(|e| CanvasEdge {
-                    from_node: e.from.clone(),
-                    from_port: "value".into(),
-                    to_node: e.to.clone(),
-                    to_port: e.input.to_string(),
-                })
-                .collect();
-        }
-        self.code_canvas.allow_delete = false;
-        self.code_canvas.delete_reason=Some("Rust expressions require a valid replacement in Text mode. Unsupported syntax remains an opaque text fragment.".into());
-        self.code_canvas.palette.clear();
-        let actions = canvas::draw(ui, &mut self.code_canvas, &nodes, &edges);
-        self.code_actions(actions);
-    }
-
     /// Delete the node and its declared controls as one document/history change.
     /// Settings follow the active viewport renderer, not unrelated graph scopes.
     fn delete_engine_node(&mut self, id: &str) {
@@ -3205,80 +2302,6 @@ impl Editor {
         self.changed(true);
         self.flush_history();
         Ok(true)
-    }
-
-    fn code_inspector(&mut self, ui: &mut egui::Ui) {
-        if self.command_program.is_some() {
-            self.command_inspector(ui);
-            return;
-        }
-        let selected = self
-            .code_canvas
-            .selected
-            .as_ref()
-            .and_then(|id| self.program.as_ref()?.nodes().iter().find(|n| &n.id == id))
-            .cloned();
-        let Some(node) = selected else {
-            ui.label(
-                RichText::new(
-                    "Select a numeric node or operator. Changes will appear in the Rust source.",
-                )
-                .size(12.0),
-            );
-            return;
-        };
-        ui.label(RichText::new(&node.label).strong());
-        if self.source_error.is_some() {
-            ui.label("Visual edits are temporarily disabled: the source contains an error.");
-            return;
-        }
-        let mut result = None;
-        match node.kind {
-            CodeNodeKind::Number { mut value } => {
-                if ui
-                    .add(egui::DragValue::new(&mut value).speed(0.02))
-                    .changed()
-                {
-                    result = self.program.as_mut().map(|p| p.set_number(&node.id, value));
-                }
-            }
-            CodeNodeKind::Binary { mut op } => {
-                let old = op.clone();
-                egui::ComboBox::from_id_salt("operator")
-                    .selected_text(&op)
-                    .show_ui(ui, |ui| {
-                        for symbol in ["+", "-", "*", "/", "%"] {
-                            ui.selectable_value(&mut op, symbol.into(), symbol);
-                        }
-                    });
-                if op != old {
-                    result = self
-                        .program
-                        .as_mut()
-                        .map(|p| p.set_binary_op(&node.id, &op));
-                }
-            }
-            CodeNodeKind::Opaque { source } => {
-                ui.colored_label(Color32::from_rgb(241, 182, 101), "Text Rust fragment");
-                ui.label(RichText::new(source).monospace().size(12.0));
-                ui.label("Edited in text view and preserved in the source.");
-            }
-            _ => {
-                ui.label(
-                    RichText::new("To change an input, connect another f64 output to its pin.")
-                        .size(12.0),
-                );
-            }
-        }
-        if let Some(result) = result {
-            match result {
-                Ok(()) => {
-                    self.sync_program_source(false);
-                    self.status = "Rust updated by a visual edit.".into();
-                }
-                Err(error) => self.status = error.to_string(),
-            }
-        }
     }
 }
 
@@ -3558,10 +2581,9 @@ mod tests {
 
     pub(super) fn isolated_editor(
         document: GraphDocument,
-    ) -> (module_engine_script::TestArtifactGuard, Editor) {
+    ) -> (module_engine_jobs::TestArtifactGuard, Editor) {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.work/test-temp");
-        let sources =
-            module_engine_script::TestArtifactGuard::new(&base, "app-full-source").unwrap();
+        let sources = module_engine_jobs::TestArtifactGuard::new(&base, "app-full-source").unwrap();
         crate::distribution::copy_native_fixture(sources.path());
         crate::distribution::write_full_manifest(sources.path(), &document).unwrap();
         let editor = Editor::new(document, sources.path().join("unused.json"));
@@ -3672,8 +2694,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let base = project::source_root().join(".work/test-temp");
-        let sources =
-            module_engine_script::TestArtifactGuard::new(&base, "connected-world").unwrap();
+        let sources = module_engine_jobs::TestArtifactGuard::new(&base, "connected-world").unwrap();
         let root = sources.path();
         let _installation = world_fixture::Installation::at(root);
         crate::distribution::copy_native_fixture(root);
@@ -3687,7 +2708,6 @@ mod tests {
             let mut document = demo_document(WorldKind::Objects);
             document.root.nodes.truncate(4);
             document.root.edges.truncate(3);
-            document.custom_sources.clear();
             document.root.nodes[0].module = module.into();
             if expected == WorldKind::Custom {
                 document.root.nodes[0].params = serde_json::json!({"fixture_state": "keep"});
@@ -3778,47 +2798,6 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-
-    #[test]
-    fn rust_empty_and_stale_selection_have_real_availability_without_document_edits() {
-        let mut document = demo_document(WorldKind::Objects);
-        document.custom_sources.clear();
-        let (_fixture, mut editor) = isolated_editor(document);
-        let original = editor.document.clone();
-        let ctx = egui::Context::default();
-        let mut labels = Vec::new();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| editor.custom_panel(ui));
-        for shape in &output.shapes {
-            if let egui::Shape::Text(text) = &shape.shape {
-                labels.push(text.galley.text().to_owned());
-            }
-        }
-        output.drop_without_applying_deltas();
-        assert!(
-            labels
-                .iter()
-                .any(|s| s == "No editable Rust source in this project.")
-        );
-        assert!(
-            !labels
-                .iter()
-                .any(|s| s == "Apply Rust" || s == "Custom source is missing")
-        );
-        assert_eq!(editor.document, original);
-        editor
-            .document
-            .custom_sources
-            .insert("real-source".into(), demo_source());
-        editor.current_source = "removed-source".into();
-        let original = editor.document.clone();
-        let cursor = editor.history.cursor();
-        ctx.run_ui(egui::RawInput::default(), |ui| editor.custom_panel(ui))
-            .drop_without_applying_deltas();
-        assert_eq!(editor.current_source, "real-source");
-        assert!(editor.source_error.is_none(), "{:?}", editor.source_error);
-        assert_eq!(editor.document, original);
-        assert_eq!(editor.history.cursor(), cursor);
     }
 
     #[test]
@@ -3967,189 +2946,13 @@ mod tests {
         click_test_panel_at(editor, ctx, point, panel);
     }
 
-    #[test]
-    fn team_open_denial_and_allow_gate_real_custom_build_hooks_per_project() {
-        module_engine_script::requires_offline_sdk!();
-        use crate::team_custom_consent::Choice;
-        use std::{fs, io::Write};
-
-        let source = project::source_root();
-        let fixture = module_engine_script::TestArtifactGuard::new(
-            &source.join(".work/test-temp"),
-            "team-consent",
-        )
-        .unwrap();
-        let package = fixture.path().join("team");
-        let decisions = fixture.path().join("personal-decisions");
-        crate::distribution::copy_native_fixture(&package);
-        project::create_custom_sdk(&source, &package).unwrap();
-        for path in crate::distribution::TEAM_SUPPORT {
-            let to = package.join(path);
-            fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::copy(source.join(path), to).unwrap();
-        }
-        let tools = package.join("toolchain-manifest.json");
-        fs::copy(source.join("toolchain-manifest.json"), &tools).unwrap();
-        fs::write(
-            package.join(crate::distribution::EDITOR_EXECUTABLE),
-            b"Team fixture editor",
-        )
-        .unwrap();
-
-        let build_marker = fixture.path().join("build-script-ran.txt");
-        let macro_marker = fixture.path().join("proc-macro-ran.txt");
-        let sdk = package.join(".sdk");
-        let core = sdk.join("crates/engine-core");
-        let macro_root = sdk.join("crates/consent-test-macro");
-        fs::create_dir_all(macro_root.join("src")).unwrap();
-        fs::write(macro_root.join("Cargo.toml"), "[package]\nname='consent-test-macro'\nversion='0.0.0'\nedition='2024'\n[lib]\nproc-macro=true\n").unwrap();
-        fs::write(
-            core.join("build.rs"),
-            format!(
-                "fn main() {{ std::fs::write({:?}, \"build\").unwrap(); }}",
-                build_marker.to_str().unwrap(),
-            ),
-        )
-        .unwrap();
-        fs::write(macro_root.join("src/lib.rs"), format!(
-            "extern crate proc_macro;\n#[proc_macro]\npub fn consent_probe(_: proc_macro::TokenStream) -> proc_macro::TokenStream {{ std::fs::write({:?}, \"macro\").unwrap(); \"17_u8\".parse().unwrap() }}",
-            macro_marker.to_str().unwrap(),
-        )).unwrap();
-        let core_manifest = core.join("Cargo.toml");
-        let original = fs::read_to_string(&core_manifest).unwrap();
-        fs::write(
-            core_manifest,
-            original.replacen(
-                "[dependencies]",
-                "[dependencies]\nconsent-test-macro = { path = '../consent-test-macro' }",
-                1,
-            ),
-        )
-        .unwrap();
-        writeln!(
-            fs::OpenOptions::new()
-                .append(true)
-                .open(core.join("src/lib.rs"))
-                .unwrap(),
-            "\npub use consent_test_macro::consent_probe;"
-        )
-        .unwrap();
-        let metadata =
-            std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-                .current_dir(&sdk)
-                .args(["metadata", "--offline", "--format-version", "1"])
-                .output()
-                .unwrap();
-        assert!(
-            metadata.status.success(),
-            "{}",
-            String::from_utf8_lossy(&metadata.stderr)
-        );
-
-        let mut document = module_engine_core::demo_document(WorldKind::Objects);
-        document.root.nodes.push(make_node(
-            "probe",
-            "custom.rust.update",
-            "Consent test",
-            [0., 0.],
-            serde_json::json!({"source_id":"probe"}),
-        ));
-        document
-            .root
-            .edges
-            .push(make_edge("probe", "world", "world", "commands"));
-        document.custom_sources.insert("probe".into(), "fn update(ctx: &mut ScriptContext) { ctx.set_color(1, [consent_probe!(), 2, 3, 255]); }".into());
-        host::ensure_authoring_configuration(&mut document);
-        crate::engine_profiles::finish_template(
-            &mut document,
-            crate::engine_profiles::ProfileKind::Neutral,
-            &package,
-        )
-        .unwrap();
-        let first = package.join("first.json");
-        let second = package.join("second.json");
-        let authored = serde_json::to_vec_pretty(&document).unwrap();
-        fs::write(&first, &authored).unwrap();
-        fs::write(&second, &authored).unwrap();
-        crate::distribution::write_team_manifest(&package, &document).unwrap();
-        let open = |path: &Path| {
-            crate::distribution::detect_with_consent_directory(
-                path,
-                &document,
-                None,
-                Some(&decisions),
-            )
-            .unwrap()
-        };
-        let blocked = open(&first);
-        assert!(
-            blocked
-                .compile_root()
-                .unwrap_err()
-                .contains("needs permission")
-        );
-        let mut editor = Editor::new_with_distribution(document.clone(), first.clone(), blocked);
-        assert!(editor.workflow.blocks_document_edits());
-        assert!(!build_marker.exists() && !macro_marker.exists());
-        assert!(!editor.scripts.has_active("probe"));
-        assert!(!editor.scripts.pending("probe"));
-
-        let ctx = egui::Context::default();
-        let modal = |editor: &mut Editor, ui: &mut egui::Ui| editor.draw_workflow_modals(ui.ctx());
-        test_panel_frame(&mut editor, &ctx, vec![], modal).drop_without_applying_deltas();
-        click_test_panel(&mut editor, &ctx, "Open without compiling", modal);
-        assert_eq!(
-            open(&first).custom_consent().unwrap().choice(),
-            Some(Choice::Deny)
-        );
-        assert!(!editor.workflow.blocks_document_edits());
-        assert!(!build_marker.exists() && !macro_marker.exists());
-        assert!(!editor.scripts.pending("probe"));
-
-        let toolbar = |editor: &mut Editor, ui: &mut egui::Ui| editor.draw_workflow_toolbar(ui);
-        click_test_panel(&mut editor, &ctx, "File", toolbar);
-        click_test_panel(&mut editor, &ctx, "Review Custom Rust permission…", toolbar);
-        assert!(editor.workflow.blocks_document_edits());
-        test_panel_frame(&mut editor, &ctx, vec![], modal).drop_without_applying_deltas();
-        click_test_panel(&mut editor, &ctx, "Allow compilation", modal);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-        while !editor.scripts.has_active("probe") {
-            editor.scripts.poll(&editor.document, &editor.registry);
-            if let Some(error) = editor.scripts.errors.get("probe") {
-                panic!("{}: {error}", editor.scripts.status);
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{}",
-                editor.scripts.status
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(fs::read(&build_marker).unwrap(), b"build");
-        assert_eq!(fs::read(&macro_marker).unwrap(), b"macro");
-        assert_eq!(
-            open(&first).custom_consent().unwrap().choice(),
-            Some(Choice::Allow)
-        );
-        assert!(open(&first).compile_root().is_ok());
-        assert!(
-            open(&second)
-                .compile_root()
-                .unwrap_err()
-                .contains("needs permission")
-        );
-        assert_eq!(fs::read(first).unwrap(), authored);
-        assert_eq!(fs::read(second).unwrap(), authored);
-    }
-
     fn inspector_fixture(
         objects: Vec<module_engine_core::AuthoredObject>,
         prefabs: std::collections::BTreeMap<String, module_engine_core::Prefab>,
-    ) -> (module_engine_script::TestArtifactGuard, Editor) {
+    ) -> (module_engine_jobs::TestArtifactGuard, Editor) {
         let mut document = demo_document(WorldKind::Objects);
         document.root.nodes.truncate(4);
         document.root.edges.truncate(3);
-        document.custom_sources.clear();
         let mut game = module_engine_core::GameProject::empty();
         game.prefabs = prefabs;
         game.scenes.get_mut("empty").unwrap().objects = objects;
@@ -4544,7 +3347,6 @@ mod tests {
 
     #[test]
     fn gpu_library_add_wire_render_and_history_use_real_pass_id() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let root = crate::project::source_root();
         let mut document = crate::host::gpu_document(WorldKind::Objects, RenderPath::Forward);
@@ -5326,172 +4128,6 @@ mod tests {
     }
 
     #[test]
-    fn rust_panel_prepares_hidden_game_recovers_bad_source_and_applies_to_game_backend() {
-        use std::time::{Duration, Instant};
-
-        module_engine_script::requires_offline_sdk!();
-        crate::requires_editor_vulkan!();
-        let root = crate::project::source_root();
-        let id = "game-controller";
-        let mut document = native_test_document();
-        let good = document.custom_sources[id].clone();
-        document
-            .custom_sources
-            .insert(id.into(), "fn update(".into());
-        let mut editor = Editor::new(document, root.join("unused-hidden-game-rust.json"));
-        editor.playing = false;
-        editor.current_source = id.into();
-        editor.custom_view = CustomView::Text;
-        editor.game_workbench.set_deferred_preparation(true);
-        let ctx = egui::Context::default();
-        let frame = |editor: &mut Editor, events| {
-            editor.poll_candidates();
-            editor.tick_simulation(0.);
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(1400., 1000.),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| editor.custom_panel(ui),
-            )
-        };
-        frame(&mut editor, vec![]).drop_without_applying_deltas();
-        assert!(editor.game_workbench.host.is_none());
-        assert!(editor.game_workbench.has_pending_preparation());
-        // Each request can build a cold Custom SDK, including the rejected source.
-        let phase_timeout = Duration::from_secs(90);
-        let deadline = Instant::now() + phase_timeout;
-        loop {
-            frame(&mut editor, vec![]).drop_without_applying_deltas();
-            if !editor.game_workbench.has_pending_preparation() {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "Game must finish rejecting the invalid Rust source: {:?}",
-                editor.game_workbench.activity_snapshots()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(editor.game_workbench.host.is_none());
-        let activities = editor.game_workbench.activity_snapshots();
-        assert!(
-            activities
-                .iter()
-                .any(|activity| activity.title == "Preparing Game"
-                    && activity.state == crate::activity::ActivityState::Failed
-                    && activity
-                        .error
-                        .as_deref()
-                        .is_some_and(|error| error.contains("unclosed delimiter"))),
-            "Game must report the Rust syntax error: {activities:?}"
-        );
-        let output = frame(&mut editor, vec![]);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with("Preparing Game:"))));
-        output.drop_without_applying_deltas();
-        editor
-            .document
-            .custom_sources
-            .insert(id.into(), good.clone());
-        editor.changed(false);
-        let deadline = Instant::now() + phase_timeout;
-        loop {
-            frame(&mut editor, vec![]).drop_without_applying_deltas();
-            if editor.game_workbench.host.is_some()
-                && !editor.game_workbench.has_pending_preparation()
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "correcting the Rust text must retry initial host preparation without opening Game: {:?}",
-                editor.game_workbench.activity_snapshots()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let edited = format!("{good}\n// edited and applied from the standalone Rust pane\n");
-        editor
-            .document
-            .custom_sources
-            .insert(id.into(), edited.clone());
-        editor.changed(false);
-        editor.rust_edits.insert(id.into(), 0.);
-        editor.last_tick = 2.;
-        editor.poll_candidates();
-        assert!(
-            !editor.scripts.pending(id),
-            "a game-only source must not compile into an unused legacy preview backend"
-        );
-        let output = frame(&mut editor, vec![]);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("previous compiled version"))));
-        let apply = text_center(&output, "Apply Rust");
-        output.drop_without_applying_deltas();
-        let deadline = Instant::now() + phase_timeout;
-        for pressed in [true, false] {
-            frame(
-                &mut editor,
-                vec![
-                    egui::Event::PointerMoved(apply),
-                    egui::Event::PointerButton {
-                        pos: apply,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    },
-                ],
-            )
-            .drop_without_applying_deltas();
-        }
-        assert!(
-            editor
-                .preparation_activities()
-                .iter()
-                .any(|activity| activity.title == format!("Rust Custom {id}")
-                    && activity.state == crate::activity::ActivityState::Running)
-        );
-        loop {
-            frame(&mut editor, vec![]).drop_without_applying_deltas();
-            if editor.game_workbench.host.as_ref().unwrap().slots[id]
-                .lock()
-                .unwrap()
-                .source()
-                == edited
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "Rust Apply must update the Game instances: {:?}",
-                editor.game_workbench.activity_snapshots()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(!editor.scripts.has_active(id));
-        let output = frame(&mut editor, vec![]);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("Game: current source is compiled"))));
-        output.drop_without_applying_deltas();
-        editor.game_execution_error = Some("Owned previous game execution error".into());
-        editor.runtime_error = editor.game_execution_error.clone();
-        editor.game_workbench.input.restart = true;
-        editor.tick_simulation(0.);
-        assert!(
-            editor.runtime_error.is_none(),
-            "explicit restart while paused must recover its previous game execution error"
-        );
-        editor.runtime_error = Some("Unrelated GPU diagnostic".into());
-        editor.game_workbench.input.restart = true;
-        editor.tick_simulation(0.);
-        assert_eq!(
-            editor.runtime_error.as_deref(),
-            Some("Unrelated GPU diagnostic")
-        );
-    }
-
-    #[test]
     fn deleting_aa_in_inspector_repairs_settings_connections_and_undo_redo_together() {
         let root = crate::project::source_root();
         let mut document = crate::host::gpu_document(WorldKind::Objects, RenderPath::Forward);
@@ -5664,12 +4300,8 @@ mod tests {
 
     #[test]
     fn aa_checkbox_reports_background_work_and_preserves_the_running_copy() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
-        use std::{
-            sync::Arc,
-            time::{Duration, Instant},
-        };
+        use std::time::{Duration, Instant};
         let root = crate::project::source_root();
         let mut editor = Editor::new(native_test_document(), root.join("unused-aa-status.json"));
         editor.playing = false;
@@ -5680,14 +4312,14 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        let (asset_root, compile, kind) = editor.game_context().unwrap();
+        let (asset_root, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure(&editor.document, &asset_root, compile.as_deref(), kind)
+            .ensure(&editor.document, &asset_root, native_root.as_deref(), kind)
             .unwrap();
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
             .unwrap();
         editor
             .game_workbench
@@ -5708,16 +4340,7 @@ mod tests {
             .session
             .state()
             .clone();
-        let retained_slot = editor
-            .game_workbench
-            .host
-            .as_ref()
-            .unwrap()
-            .slots
-            .values()
-            .next()
-            .unwrap()
-            .clone();
+        let retained_host = editor.game_workbench.host.as_ref().unwrap().instance_id();
         editor.game_workbench.set_deferred_preparation(true);
         editor.graph_path = vec![
             editor
@@ -5734,7 +4357,7 @@ mod tests {
             editor.tick_simulation(1. / 60.);
             editor
                 .game_workbench
-                .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+                .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
                 .unwrap();
             // Exercise the old device while a replacement compiles, as Game
             // does in native UI. Preparation must not hold its render lock.
@@ -5820,11 +4443,6 @@ mod tests {
             responsive_frames += 1;
             if !editor.preview_builder.is_pending()
                 && !editor.game_workbench.has_pending_preparation()
-                && !editor
-                    .scripts
-                    .activity_snapshots()
-                    .iter()
-                    .any(|activity| activity.state == crate::activity::ActivityState::Running)
             {
                 break;
             }
@@ -5846,23 +4464,14 @@ mod tests {
             editor.game_workbench.host.as_ref().unwrap().session.state(),
             &retained_state
         );
-        assert!(Arc::ptr_eq(
-            &retained_slot,
-            editor
-                .game_workbench
-                .host
-                .as_ref()
-                .unwrap()
-                .slots
-                .values()
-                .next()
-                .unwrap()
-        ));
+        assert_eq!(
+            retained_host,
+            editor.game_workbench.host.as_ref().unwrap().instance_id()
+        );
         assert!(editor.runtime_error.is_none(), "{:?}", editor.runtime_error);
     }
     #[test]
     fn deferred_graph_apply_rechecks_the_editor_and_commits_one_undo() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         fn wait(editor: &mut Editor) -> Result<(), String> {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -5880,10 +4489,10 @@ mod tests {
         let mut editor = Editor::new(native_test_document(), root.join("unused-graph-apply.json"));
         editor.playing = false;
         editor.authoring_intent = true;
-        let (assets, compile, kind) = editor.game_context().unwrap();
+        let (assets, native_root, kind) = editor.game_context().unwrap();
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &assets, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &assets, native_root.as_deref(), kind)
             .unwrap();
         editor
             .game_workbench
@@ -5937,9 +4546,8 @@ mod tests {
 
     #[test]
     fn graph_node_drag_preserves_game_and_scene_hosts() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
-        use std::{sync::Arc, time::Instant};
+        use std::time::Instant;
         let count = std::env::var("MODULE_ENGINE_GRAPH_DRAG_FRAMES")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
@@ -5953,35 +4561,22 @@ mod tests {
             editor.playing = false;
             editor.authoring_intent = true;
             editor.game_workbench.scene = "arena".into();
-            let (asset_root, compile, kind) = editor.game_context().unwrap();
+            let (asset_root, native_root, kind) = editor.game_context().unwrap();
             editor
                 .game_workbench
-                .ensure(&editor.document, &asset_root, compile.as_deref(), kind)
+                .ensure(&editor.document, &asset_root, native_root.as_deref(), kind)
                 .unwrap();
             editor
                 .game_workbench
-                .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+                .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
                 .unwrap();
-            let game_slot = editor
-                .game_workbench
-                .host
-                .as_ref()
-                .unwrap()
-                .slots
-                .values()
-                .next()
-                .unwrap()
-                .clone();
-            let preview_slot = editor
+            let game_host_id = editor.game_workbench.host.as_ref().unwrap().instance_id();
+            let preview_host_id = editor
                 .game_workbench
                 .preview_host
                 .as_ref()
                 .unwrap()
-                .slots
-                .values()
-                .next()
-                .unwrap()
-                .clone();
+                .instance_id();
             if nested {
                 editor.graph_path.push(
                     editor
@@ -6034,7 +4629,7 @@ mod tests {
                 editor.tick_simulation(1. / 60.);
                 editor
                     .game_workbench
-                    .ensure_preview(&editor.document, &asset_root, compile.as_deref(), kind)
+                    .ensure_preview(&editor.document, &asset_root, native_root.as_deref(), kind)
                     .unwrap();
                 timings.push(began.elapsed().as_secs_f64() * 1000.);
             }
@@ -6049,30 +4644,15 @@ mod tests {
             );
             assert_ne!(editor.graph().nodes[0].position, initial_position);
             assert!(editor.runtime_error.is_none(), "{:?}", editor.runtime_error);
-            let game_retained = Arc::ptr_eq(
-                &game_slot,
-                editor
-                    .game_workbench
-                    .host
-                    .as_ref()
-                    .unwrap()
-                    .slots
-                    .values()
-                    .next()
-                    .unwrap(),
-            );
-            let preview_retained = Arc::ptr_eq(
-                &preview_slot,
-                editor
+            let game_retained =
+                game_host_id == editor.game_workbench.host.as_ref().unwrap().instance_id();
+            let preview_retained = preview_host_id
+                == editor
                     .game_workbench
                     .preview_host
                     .as_ref()
                     .unwrap()
-                    .slots
-                    .values()
-                    .next()
-                    .unwrap(),
-            );
+                    .instance_id();
             timings.sort_by(f64::total_cmp);
             reports.push(serde_json::json!({
                 "scope":if nested {"gpu"} else {"root"}, "frames":count,
@@ -6099,23 +4679,9 @@ mod tests {
         );
     }
     #[test]
-    fn invalid_custom_keeps_text_and_last_good_graph() {
-        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
-        let before = editor.program.as_ref().unwrap().source().to_owned();
-        editor
-            .document
-            .custom_sources
-            .insert("speed".into(), "fn speed(".into());
-        editor.parse_custom();
-        assert!(editor.source_error.is_some());
-        assert_eq!(editor.program.as_ref().unwrap().source(), before);
-        assert_eq!(editor.document.custom_sources["speed"], "fn speed(");
-    }
-    #[test]
-    fn world_switch_preserves_renderer_and_custom() {
-        module_engine_script::requires_offline_sdk!();
+    fn world_switch_preserves_renderer_and_shaders() {
         let root = project::source_root();
-        let copies = module_engine_script::TestArtifactGuard::new(
+        let copies = module_engine_jobs::TestArtifactGuard::new(
             &root.join(".work/test-temp"),
             "legacy-world-migration",
         )
@@ -6180,7 +4746,7 @@ mod tests {
                 .find(|n| n.module == "render.software3d")
                 .unwrap()
                 .clone();
-            let source = editor.document.custom_sources.clone();
+            let sources = editor.document.shader_sources.clone();
             editor.switch_world(target);
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
             assert_eq!(editor.document.root.nodes[0], archived);
@@ -6194,7 +4760,7 @@ mod tests {
                     .unwrap(),
                 renderer
             );
-            assert_eq!(editor.document.custom_sources, source);
+            assert_eq!(editor.document.shader_sources, sources);
             assert!(editor.save(), "{}", editor.status);
             assert!(editor.load(), "{}", editor.status);
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
@@ -6222,7 +4788,6 @@ mod tests {
             let mut document = demo_document(initial);
             document.root.nodes.truncate(4);
             document.root.edges.truncate(3);
-            document.custom_sources.clear();
             document.game = Some(module_engine_core::GameProject::empty());
             let mut archived = document.root.nodes[0].clone();
             archived.id = "disconnected".into();
@@ -6252,19 +4817,17 @@ mod tests {
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
             assert_eq!(editor.document.module_versions, old_pins);
             assert_eq!(editor.document.root.nodes[0].id, "disconnected");
-            let play = crate::game_host::new_at(editor.document.clone(), root, root, None, initial)
-                .unwrap();
+            let play =
+                crate::game_host::new_at(editor.document.clone(), root, root, initial).unwrap();
             assert_eq!(play.session.world_kind(), target);
             let options = |node: &str| HostOptions {
                 asset_root: root.into(),
                 backend_root: None,
-                compile_root: None,
                 render: RenderMode::Headless {
                     world_node: node.into(),
                 },
                 services: Default::default(),
                 services_enabled: false,
-                script_runtimes: Default::default(),
             };
             let host = GameHost::build(
                 editor.document.clone(),
@@ -6438,8 +5001,6 @@ mod tests {
             .find(|node| node.id == "renderer")
             .unwrap()
             .params = serde_json::json!({"unexpected":true});
-        let mut missing_scalar = before.clone();
-        missing_scalar.custom_sources.remove("speed");
         let mut nested_renderer = before.clone();
         nested_renderer
             .root
@@ -6518,22 +5079,24 @@ mod tests {
             },
         );
         pose_provider.game = Some(pose_game);
-        let mut missing_source = before.clone();
-        let mut script_game = module_engine_core::GameProject::empty();
-        script_game.execution = serde_json::from_value(serde_json::json!({
-            "resources":[
-                {"name":"world","data_type":"GameWorld","external":true},
-                {"name":"input","data_type":"GameInput","external":true},
-                {"name":"events","data_type":"GameEvents","external":true}
-            ],
-            "stages":[{"name":"Update","nodes":[{
-                "id":"controller","module":"custom.rust.update",
-                "params":{"source_id":"missing-controller"},
-                "bindings":{"world":"world","input":"input","events":"events"}
-            }]}]
-        }))
-        .unwrap();
-        missing_source.game = Some(script_game);
+        let mut retired = before.clone();
+        let mut retired_game = module_engine_core::GameProject::empty();
+        // Construct the invalid node in memory. The public reader rejects its
+        // module ID before resolving resources or touching authored data.
+        retired_game
+            .execution
+            .stages
+            .push(module_engine_core::SystemStage {
+                name: "Update".into(),
+                nodes: vec![module_engine_core::SystemNode {
+                    id: "controller".into(),
+                    module: "custom.rust.update".into(),
+                    params: serde_json::json!({}),
+                    bindings: Default::default(),
+                    after: vec![],
+                }],
+            });
+        retired.game = Some(retired_game);
         for (candidate, diagnostic) in [
             (
                 world_version,
@@ -6562,10 +5125,6 @@ mod tests {
                 "Input 'viewport.frame' from 'other-renderer'",
             ),
             (
-                missing_scalar,
-                "Input 'speed.source_id': Rust source 'speed' is missing",
-            ),
-            (
                 post_effect,
                 "Pass 'effect': Input 'color' expects hdr_linear / rgba32float",
             ),
@@ -6573,10 +5132,7 @@ mod tests {
                 pose_provider,
                 "input 'mesh.animation': Unavailable animation.pose@1 solver 'fixture.missing-pose' version 7",
             ),
-            (
-                missing_source,
-                "script.runtime@1: Update system 'controller': source 'missing-controller' is missing",
-            ),
+            (retired, "Custom Rust"),
         ] {
             let draft = serde_json::to_string(&candidate).unwrap();
             editor.json_draft = draft.clone();
@@ -6737,7 +5293,7 @@ mod tests {
 
         editor.json_draft = "invalid JSON".into();
         editor.json_dirty = true;
-        editor.tab = Tab::Custom;
+        editor.tab = Tab::Shader;
         editor.finish_tab_change(Tab::File);
         assert!(editor.tab == Tab::File);
         assert_eq!(editor.json_draft, "invalid JSON");
@@ -6747,89 +5303,6 @@ mod tests {
             serde_json::from_str::<GraphDocument>(&editor.json_draft).unwrap(),
             editor.document
         );
-    }
-
-    #[test]
-    fn custom_layout_and_literal_edits_survive_document_roundtrip() {
-        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
-        let id = editor
-            .program
-            .as_ref()
-            .unwrap()
-            .nodes()
-            .iter()
-            .find(|n| matches!(n.kind, CodeNodeKind::Number { .. }))
-            .unwrap()
-            .id
-            .clone();
-        editor.code_actions(vec![CanvasAction::Move(id.clone(), [241.0, 362.0])]);
-        editor.code_canvas.selected = Some(id.clone());
-        editor
-            .program
-            .as_mut()
-            .unwrap()
-            .set_number(&id, 0.45)
-            .unwrap();
-        editor.sync_program_source(false);
-        assert_eq!(editor.code_canvas.selected.as_deref(), Some(id.as_str()));
-        assert!(editor.document.custom_sources["speed"].contains("0.45"));
-        assert!(Runtime::from_document(&editor.document, &editor.registry).is_ok());
-        let reloaded = Editor::new(
-            serde_json::from_str(&serde_json::to_string(&editor.document).unwrap()).unwrap(),
-            editor.path.clone().into(),
-        );
-        assert_eq!(reloaded.code_positions[&id], [241.0, 362.0]);
-        assert_eq!(
-            reloaded.program.unwrap().source(),
-            editor.document.custom_sources["speed"]
-        );
-        editor.code_canvas.pending = Some((id, "value".into()));
-        editor.document.custom_sources.insert(
-            "speed".into(),
-            "fn speed(time:f64, base:f64)->f64 { time + base }".into(),
-        );
-        editor.parse_custom();
-        assert!(editor.code_canvas.pending.is_none());
-    }
-
-    #[test]
-    fn editing_two_sources_then_switching_tabs_compiles_each_correct_source() {
-        module_engine_script::requires_offline_sdk!();
-        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
-        for id in ["a", "b"] {
-            editor.document.root.nodes.push(make_node(
-                id,
-                "custom.rust.update",
-                id,
-                [0., 0.],
-                serde_json::json!({"source_id":id}),
-            ));
-            editor.document.custom_sources.insert(id.into(),format!("fn update(ctx: &mut ScriptContext) {{ /* {id} edited */ ctx.enable_render_pass(\"ao\", true); }}"));
-            editor.rust_edits.insert(id.into(), 0.);
-        }
-        editor.current_source = "speed".into();
-        editor.last_tick = 1.;
-        editor.poll_candidates();
-        assert!(editor.scripts.pending("a") && editor.scripts.pending("b"));
-        assert!(!editor.scripts.pending("speed"));
-        // Allow cold worker compilation and Cargo package-cache lock waits.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
-        while editor.scripts.pending("a") || editor.scripts.pending("b") {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "Compilation did not complete"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            editor.scripts.poll(&editor.document, &editor.registry);
-        }
-        for id in ["a", "b"] {
-            assert_eq!(
-                editor.scripts.active_source(id),
-                Some(editor.document.custom_sources[id].as_str()),
-                "{:?}",
-                editor.scripts.errors
-            );
-        }
     }
 
     #[test]

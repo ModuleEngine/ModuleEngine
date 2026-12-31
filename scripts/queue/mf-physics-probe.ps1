@@ -27,7 +27,7 @@ if ($Acceptance) {
     & $test --test-threads=1 2>&1 | Tee-Object -FilePath $regressions -Append
     if ($LASTEXITCODE -ne 0) { throw 'Two Arenas physics integration failed' }
     $names = @(
-        @('acceptance::custom_rust_queries_share_the_physics_step_and_rollback', 'custom.log'),
+        @('acceptance::native_queries_share_the_physics_step_and_rollback', 'queries.log'),
         @('acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick', 'physics.log')
     )
 } else {
@@ -36,7 +36,8 @@ if ($Acceptance) {
 }
 foreach ($entry in $names) {
     $log = Join-Path $Artifacts $entry[1]
-    & $test $entry[0] --exact --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -LiteralPath $log
+    $scope = if ($entry[1] -eq 'physics.log') { '--ignored' } else { '--include-ignored' }
+    & $test $entry[0] --exact $scope --nocapture --test-threads=1 2>&1 | Tee-Object -LiteralPath $log
     if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch -Quiet 'test result: ok. 1 passed; 0 failed;')) {
         throw "Expected the Release test to finish: $($entry[0])"
     }

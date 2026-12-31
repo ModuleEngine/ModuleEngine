@@ -184,7 +184,7 @@ def main():
                 sealed_game = exported["game"].copy()
                 sealed_game.pop("scene_assets", None)
                 require(sealed_game == authored_game(project), "Exported stock game differs")
-                require(exported["custom_sources"] == read(project)["custom_sources"], "Exported stock Custom differs")
+                require("custom_sources" not in exported and "custom_sources" not in read(project), "Unexpected script source map")
             measured = folder / "runs" / case
             measured.mkdir(parents=True)
             play_env = dict(env, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="automatic", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off", MODULE_ENGINE_DXC=str(folder / "absent/dxc.exe"))
@@ -205,13 +205,13 @@ def main():
             require(profile_report["effective_present_mode"] == "Immediate", "Profiling changed presentation mode")
             require(profile_report["frame_profiling"] is True, "Missing explicit profiling run")
             profile_metrics = validate_report(profile_report, side, case, True, profile_windows)
-            cases[case] = {"ordinary_metrics": ordinary_metrics, "profile_metrics": profile_metrics, "profile_report": profile_report, "project_json_sha256": digest(package / "project.json"), "player_sha256": digest(package / "Player.exe"), "seal": seal, "report": report, "authored_game": authored_game(project), "custom_sources": read(project)["custom_sources"]}
+            cases[case] = {"ordinary_metrics": ordinary_metrics, "profile_metrics": profile_metrics, "profile_report": profile_report, "project_json_sha256": digest(package / "project.json"), "player_sha256": digest(package / "Player.exe"), "seal": seal, "report": report, "authored_game": authored_game(project)}
         records[side] = {"silent_audio_inputs": audio_inputs, "commit": commit, "editor_sha256": digest(editor), "cases": cases}
     require(records["base"]["silent_audio_inputs"] == records["candidate"]["silent_audio_inputs"], "Paired silent WAV inputs differ")
     for case in ("stock", "fifty", "stats20", "unrelated"):
-        for key in ("authored_game", "custom_sources"):
+        for key in ("authored_game",):
             require(records["base"]["cases"][case][key] == records["candidate"]["cases"][case][key], f"Changed paired authored input: {case}/{key}")
-    records["measurement_scope"] = "Ordinary unmodified Release EXE and authored game/Custom. All fixture PCM16 WAV data chunks are silent with unchanged format, duration and byte size. These changed external audio inputs are hashed separately. CPU queue-present timing excludes physical scanout. Profiling runs are separate."
+    records["measurement_scope"] = "Ordinary unmodified Release EXE and authored native game. All fixture PCM16 WAV data chunks are silent with unchanged format, duration and byte size. These changed external audio inputs are hashed separately. CPU queue-present timing excludes physical scanout. Profiling runs are separate."
     write(output / "summary.json", records)
 
 

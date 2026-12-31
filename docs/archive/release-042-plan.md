@@ -21,7 +21,7 @@
 
 ## Game UI scope
 
-A native game module can register an egui presentation. Custom Rust supplies a panel, text and a choice bound by stable setting ID. Use the existing binding and saved player preference as compatibility checks. Buttons, sliders, visual themes and a UI editor remain future planning topics for a concrete game menu that needs more than the current API provides. [Native API](../../crates/player/src/presentations.rs) · [Custom controls](../../crates/engine-core/src/script_settings.rs)
+A native game module can register an egui presentation. Custom Rust supplies a panel, text and a choice bound by stable setting ID. Use the existing binding and saved player preference as compatibility checks. Buttons, sliders, visual themes and a UI editor remain future planning topics for a concrete game menu that needs more than the current API provides. [Native API](../../crates/player/src/presentations.rs) · [Custom controls](https://github.com/ModuleEngine/ModuleEngine/blob/6fee91cbedd31c6d5246a7831f1122aed7d4c484/crates/engine-core/src/script_settings.rs)
 
 ## Implementation and acceptance
 

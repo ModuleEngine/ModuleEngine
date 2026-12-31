@@ -1,19 +1,12 @@
 use crate::{
     Camera, ControlCommand, Diagnostic, Frame, FrameRenderer, Graph, GraphDocument, ModuleRegistry,
-    ModuleRole, Node, RenderOverrides, RenderSubmission, RendererError, SceneSnapshot, ScriptMode,
-    Severity, WorldError, WorldKind, WorldObject, WorldProvider, validate_graph,
+    ModuleRole, Node, RenderOverrides, RenderSubmission, RendererError, SceneSnapshot, Severity,
+    WorldError, WorldKind, WorldObject, WorldProvider, validate_graph,
 };
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex};
-
-#[derive(Clone, Debug)]
-pub struct CommandSource {
-    pub source_id: String,
-    pub world: bool,
-    pub render: bool,
-}
 
 /// A rejected graph or executable route. Type-valid graphs are not automatically
 /// promises of installed execution support.
@@ -194,7 +187,6 @@ pub struct Runtime {
     document: GraphDocument,
     registry: ModuleRegistry,
     renderer: Mutex<Box<dyn FrameRenderer>>,
-    renderer_node_id: String,
     overrides: RenderOverrides,
     scene_revision: u64,
     presentation: Mutex<RuntimePresentation>,
@@ -303,10 +295,7 @@ impl Runtime {
             {
                 continue;
             }
-            let script_mode = descriptor.script_mode();
-            let keys: &[&str] = if script_mode.is_some() {
-                &["source_id", "code_layout", "code_layout_keys"]
-            } else if descriptor.has_role(ModuleRole::ScalarValue) {
+            let keys: &[&str] = if descriptor.has_role(ModuleRole::ScalarValue) {
                 &["value"]
             } else if descriptor.has_role(ModuleRole::ClockTime) {
                 &[]
@@ -314,11 +303,10 @@ impl Runtime {
                 return Err(unsupported());
             };
             if node.subgraph.is_some() {
-                return Err(route_error(if script_mode == Some(ScriptMode::Update) {
-                    "Rust update uses source, not a module subgraph".to_owned()
-                } else {
-                    format!("Scalar module '{}' does not execute nested graphs", node.id)
-                }));
+                return Err(route_error(format!(
+                    "Scalar module '{}' does not execute nested graphs",
+                    node.id
+                )));
             }
             require_parameter_keys(node, keys)?;
         }
@@ -367,7 +355,6 @@ impl Runtime {
             document: document.clone(),
             registry: registry.clone(),
             renderer: Mutex::new(executable_renderer),
-            renderer_node_id: renderer.id.clone(),
             overrides: RenderOverrides::default(),
             scene_revision: 0,
             presentation: Mutex::new(RuntimePresentation::default()),
@@ -592,7 +579,7 @@ impl Runtime {
     }
 
     /// Apply exposed values and the first matching ready-variant rule per group.
-    /// The host calls this once per tick before project script commands.
+    /// The host calls this once per tick before native project commands.
     pub fn apply_project_settings(&mut self, time: f64) -> Result<(), RuntimeError> {
         if !self.document.engine.initialized {
             return Ok(());
@@ -602,7 +589,7 @@ impl Runtime {
     }
 
     /// Commit validated active fields for actual live objects, independent of the
-    /// selected Object/ECS storage. The archive is never sent to a script.
+    /// selected Object/ECS storage. The inactive archive remains outside the active runtime view.
     pub fn set_properties(&mut self, properties: crate::PropertyStore) -> Result<(), String> {
         let mut candidate = self.document.clone();
         candidate.properties = properties;
@@ -622,24 +609,6 @@ impl Runtime {
         crate::validate_settings(&candidate, &self.registry)?;
         self.document.project = candidate.project;
         Ok(())
-    }
-
-    /// Fill the portable owned packet with typed settings and participating data.
-    pub fn fill_script_context(&self, context: &mut crate::ScriptContext) {
-        context.parameters = crate::resolved_parameters(&self.document);
-        let objects = self
-            .provider
-            .objects()
-            .map(|v| v.into_iter().map(|o| o.id).collect())
-            .unwrap_or_else(|_| {
-                self.provider
-                    .snapshot()
-                    .items
-                    .into_iter()
-                    .map(|o| o.id)
-                    .collect()
-            });
-        context.properties = crate::resolved_properties(&self.document, &self.registry, &objects);
     }
 
     pub fn properties(&self) -> &crate::PropertyStore {
@@ -765,42 +734,6 @@ impl Runtime {
         let kept = candidate.adopt_world(self);
         *self = candidate;
         Ok(kept)
-    }
-
-    /// Only connected command outputs are executed. One compiled source can feed
-    /// both outputs without evaluating the user's update function twice.
-    pub fn command_sources(&self) -> Vec<CommandSource> {
-        let mut sources = std::collections::BTreeMap::<String, CommandSource>::new();
-        for edge in &self.document.root.edges {
-            let world = edge.to_node == self.world_node_id && edge.to_port == "commands";
-            let render = edge.to_node == self.renderer_node_id && edge.to_port == "commands";
-            if !(world || render) {
-                continue;
-            }
-            let Some(node) = self.document.root.nodes.iter().find(|n| {
-                n.id == edge.from_node
-                    && self.registry.script_mode(&n.module) == Some(ScriptMode::Update)
-            }) else {
-                continue;
-            };
-            let Some(source_id) = node
-                .params
-                .get("source_id")
-                .and_then(serde_json::Value::as_str)
-            else {
-                continue;
-            };
-            let source = sources
-                .entry(source_id.to_owned())
-                .or_insert(CommandSource {
-                    source_id: source_id.to_owned(),
-                    world: false,
-                    render: false,
-                });
-            source.world |= world;
-            source.render |= render;
-        }
-        sources.into_values().collect()
     }
 
     /// The selected built-in storage type, or Custom for a registered provider.

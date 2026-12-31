@@ -101,14 +101,14 @@ five games. A chosen game that genuinely needs one creates its own scoped task.
 | Delivery/platforms | Separate Player exists; clean-machine and hardware coverage are limited; Linux supports [audio and file dialogs](linux-support.md) with the required environment | Relocated and clean-machine Player verification, dependency/resource manifests and authoring recovery. Verify the required services in each game’s target environment. Mobile ports remain future work. |
 
 Detailed current boundaries: [content](content.md), [GPU/HLSL](gpu-hlsl.md),
-[Custom Rust](custom-rust.md), [ECS decision](ecs-storage-decision.md),
+[Native game rules](native-game.md), [ECS decision](ecs-storage-decision.md),
 [scene authoring](scene-assets.md) and [Linux](linux-support.md).
 
 ## Work sequence and exit criteria
 
 | Phase | Deliverable | Exit criterion |
 | --- | --- | --- |
-| P0 — current-version audit and stabilization | Check existing features, register and fix all confirmed current-scope defects and measured performance problems, then repeat verification | No confirmed product defect remains open in the checked scope; the existing ARPG 1080p/20-enemy performance and cold Custom preparation criteria pass unchanged. Required functional, native/manual and delivery checks have source-bound evidence; a baseline or defect list alone is insufficient. |
+| P0 — current-version audit and stabilization | Check existing features, register and fix all confirmed current-scope defects and measured performance problems, then repeat verification | No confirmed product defect remains open in the checked scope; the existing ARPG 1080p/20-enemy performance criteria pass unchanged. Measure native readiness separately. Required functional, native/manual and delivery checks have source-bound evidence; a baseline or defect list alone is insufficient. |
 | P1 — first finished games | Finish G1, then G2 in separate increments; add only the services/content each requires | Both pass the common game gate below; G2 also passes its existing performance/load criteria. G1 success never substitutes for G2. Existing examples remain regression fixtures. |
 | P2 — independent 2D profile | Sprite/2D authoring modules and G3 | A complete pixel platformer can be authored, saved and exported through the shared workflow; unused action/3D schemas remain inactive. Pixel scaling and movement/collision behavior are checked in Player. |
 | P3 — spatial 3D profile | G4 and the required 3D movement/camera/collision modules | Height/depth gameplay works in a complete course; its module composition and reused services are documented. Earlier games still pass after the shared changes. |
@@ -143,7 +143,7 @@ The October 2026 scope excluded then-future work such as skeletal animation, a g
    be carried into P1. Profile complete frame/startup paths and fix measured
    stalls, regressions and unmet budgets; do not optimize every costly function
    without evidence of a problem. Keep the existing ARPG mean/p95 16.667 ms at
-   1080p/20 active enemies and cold Editor Custom preparation within 45 s unchanged.
+   1080p/20 active enemies. The former 45 s worker budget belongs to the archive.
 3. **Recheck the actual workflows.** Verify each repair and affected regressions,
    then the complete matrix on the final source/packages. Include native/manual
    interaction and package checks where required; a green unit/profile run does

@@ -67,8 +67,8 @@ def main():
     output = (root / "outputs/rust-routes").resolve(strict=True)
     require(target == root / "target" and output == root / "outputs/rust-routes"
             and root.drive.upper() == "E:", "expected private E: queue paths")
-    test, = (target / "x86_64-pc-windows-msvc/release/deps").glob("rust_prototype_routes-*.exe")
-    source = {"profile": "release", "optimization": "cargo release host / shipping Custom defaults",
+    test, = (target / "x86_64-pc-windows-msvc/release/deps").glob("native_game_routes-*.exe")
+    source = {"profile": "release", "optimization": "native cargo release",
               "observer_mode": "functional trace", "source_sha": command("git", "rev-parse", "HEAD"),
               "source_digest": os.environ["MODULE_ENGINE_QUEUE_SOURCE"]}
     summary = {"host": {**source, "cargo": command("cargo", "-V"), "rust": command("rustc", "-Vv"),
@@ -91,7 +91,7 @@ def main():
         summary["runs"][name] = publish(output, left, right, name)
 
     left, right = (trace("arpg", "arena", side, "combat", 60, 0, 60)
-                   for side in ("authored", "precompiled"))
+                   for side in ("native", "reopened"))
     summary["runs"]["combat"] = publish(output, left, right, "combat")
     summary["hits"] = [{"tick": row["tick"], "hit": event["Hit"]}
                        for row in left[1:] for event in row["events"]

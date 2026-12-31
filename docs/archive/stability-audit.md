@@ -29,7 +29,7 @@ This audit checks the existing Windows engine: Full/Team Editor, Vulkan, authore
 | Failed Player export left a partial package and prevented a retry into the same folder. | Building, package verification, and a trial GPU frame run in staging. Windows publication does not replace a concurrently created destination. Internal staging does not enter the Assets index. |
 | Old standard examples confused ACES/Reinhard. | Three files in `examples` were corrected: ACES=1, Reinhard=0. Saved authored variants and the user's `game-project.json` are not automatically rewritten. |
 
-Exact implementations and limitations are described in [GameWorker](../game-worker.md), [workflow](../editor-workflow.md), [Custom state](../custom-state.md), [Assets API](../asset-workspace-api.md), [Vulkan](../gpu-hlsl.md), and [Player](../player.md).
+Exact implementations and limitations are described in [GameWorker](../game-worker.md), [workflow](../editor-workflow.md), [Custom state](https://github.com/ModuleEngine/ModuleEngine/blob/6fee91cbedd31c6d5246a7831f1122aed7d4c484/docs/custom-state.md), [Assets API](../asset-workspace-api.md), [Vulkan](../gpu-hlsl.md), and [Player](../player.md).
 
 <a id="покрытие"></a>
 

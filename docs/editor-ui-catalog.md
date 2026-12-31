@@ -2,9 +2,9 @@
 
 [English](editor-ui-catalog.md) | [Русский](ru/editor-ui-catalog.md) | [Documentation](README.md)
 
-**Design proposal, 14 November 2026; editor implementation unchanged.** This source-bounded catalogue contains 74 surfaces: 19 builtin area types, 2 real module panels and a future-extension contract, 13 nested/planned views, 2 shell surfaces, 7 existing app-modal purposes and 5 proposed confirmations/forms, 7 native picker purposes and a separate OS overwrite confirmation, 11 menus and 4 shared-control families.
+**Design baseline: 14 November 2026; inventory updated 30 December 2026 for native Editor.** The active catalogue contains 68 surfaces. Layouts remain proposals where implementation is not established; retired Rust surfaces are listed separately as history.
 
-Complete means coverage of the listed current production registrations/purposes and already requested UI directions. It is not every possible data combination or a bespoke design for an unknown future plugin. New registrations require a new entry/mockup. Root, GPU, Gameplay Systems and Rust graphs keep different data, execution and access contracts.
+Complete means coverage of listed production registrations/purposes and agreed UI directions, not every data combination or unknown plugin. A new registration needs its own entry. Root, GPU and Gameplay Systems graphs retain distinct data, execution and access contracts; the visual Rust graph is retired.
 
 [Mockup atlas](media/editor-ui-catalog/index.html) lets you select every surface and switch layout/state sheets. It is a documentation viewer; its controls do not operate the engine.
 
@@ -23,7 +23,7 @@ Exact JSON, null, unknown payloads, stable IDs, authored/Play separation, Full/T
 These options are under design review. Implementation approval is still pending.
 
 - D08: + clones the current layout after naming; available presets are alternatives. D09/D10 affect custom layouts; D12 explicitly resets the selected arrangement.
-- S02: move an area, do not duplicate it; Close returns it to the main window, not closing the project.
+- S02. Drag an area to a target edge to dock it. The OS close button closes all areas in that window only.
 - P09: Show address exposes selectable read-only project-relative text; Copy absolute path is separate, with no manual path navigation.
 - P17–P19 remain legacy routes with stable IDs; preset replacement goes through D11.
 - Icons use shared project-owned vector geometry; overlays start with fixed sensible anchors/overflow.
@@ -47,7 +47,6 @@ Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer 
 | P09 | Assets | Current surface; proposed layout | [→](editor-ui-windows.md#p09) | [SVG](media/editor-ui-catalog/p09.svg) / [SVG](media/editor-ui-catalog/p09-states.svg) / [Compact](media/editor-ui-catalog/p09-compact.svg) |
 | P10 | Game | Current surface; proposed layout | [→](editor-ui-windows.md#p10) | [SVG](media/editor-ui-catalog/p10.svg) / [SVG](media/editor-ui-catalog/p10-states.svg) |
 | P11 | Gameplay Systems | Current surface; proposed layout | [→](editor-ui-windows.md#p11) | [SVG](media/editor-ui-catalog/p11.svg) / [SVG](media/editor-ui-catalog/p11-states.svg) |
-| P12 | Custom / Rust — side by side | Current surface; proposed layout | [→](editor-ui-windows.md#p12) | [SVG](media/editor-ui-catalog/p12.svg) / [SVG](media/editor-ui-catalog/p12-states.svg) |
 | P13 | Custom / HLSL | Current surface; proposed layout | [→](editor-ui-windows.md#p13) | [SVG](media/editor-ui-catalog/p13.svg) / [SVG](media/editor-ui-catalog/p13-states.svg) |
 | P14 | Project File | Current surface; proposed layout | [→](editor-ui-windows.md#p14) | [SVG](media/editor-ui-catalog/p14.svg) / [SVG](media/editor-ui-catalog/p14-states.svg) |
 | P15 | History / Merge | Current surface; proposed layout | [→](editor-ui-windows.md#p15) | [SVG](media/editor-ui-catalog/p15.svg) / [SVG](media/editor-ui-catalog/p15-states.svg) |
@@ -63,13 +62,9 @@ Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer 
 | V03 | Assets / Trash | Current surface; proposed layout | [→](editor-ui-views.md#v03) | [SVG](media/editor-ui-catalog/v03.svg) / [SVG](media/editor-ui-catalog/v03-states.svg) |
 | V04 | Merge conflict workspace | Current surface; proposed layout | [→](editor-ui-views.md#v04) | [SVG](media/editor-ui-catalog/v04.svg) / [SVG](media/editor-ui-catalog/v04-states.svg) |
 | V05 | Module node inspector | Current surface; proposed layout | [→](editor-ui-views.md#v05) | [SVG](media/editor-ui-catalog/v05.svg) / [SVG](media/editor-ui-catalog/v05-states.svg) |
-| V06 | Rust visual-node inspector | Current surface; proposed layout | [→](editor-ui-views.md#v06) | [SVG](media/editor-ui-catalog/v06.svg) / [SVG](media/editor-ui-catalog/v06-states.svg) |
-| V07 | Rust / Text mode | Current surface; proposed layout | [→](editor-ui-views.md#v07) | [SVG](media/editor-ui-catalog/v07.svg) / [SVG](media/editor-ui-catalog/v07-states.svg) |
-| V08 | Rust / Graph mode | Current surface; proposed layout | [→](editor-ui-views.md#v08) | [SVG](media/editor-ui-catalog/v08.svg) / [SVG](media/editor-ui-catalog/v08-states.svg) |
-| V09 | Custom state recovery | Current surface; proposed layout | [→](editor-ui-views.md#v09) | [SVG](media/editor-ui-catalog/v09.svg) / [SVG](media/editor-ui-catalog/v09-states.svg) |
 | V10 | Architecture map | Proposed surface; not implemented | [→](editor-ui-views.md#v10) | [SVG](media/editor-ui-catalog/v10.svg) / [SVG](media/editor-ui-catalog/v10-states.svg) |
 | S01 | Main editor shell and workspaces | Current surface; proposed layout | [→](editor-ui-windows.md#s01) | [SVG](media/editor-ui-catalog/s01.svg) / [SVG](media/editor-ui-catalog/s01-states.svg) |
-| S02 | Secondary native editor window | Proposed surface; not implemented | [→](editor-ui-windows.md#s02) | [SVG](media/editor-ui-catalog/s02.svg) / [SVG](media/editor-ui-catalog/s02-states.svg) |
+| S02 | Secondary native editor window | Current surface; proposed layout | [→](editor-ui-windows.md#s02) | [SVG](media/editor-ui-catalog/s02.svg) / [SVG](media/editor-ui-catalog/s02-states.svg) |
 | N01 | Open project file | Current surface; proposed layout | [→](editor-ui-dialogs.md#n01) | [SVG](media/editor-ui-catalog/n01.svg) / [SVG](media/editor-ui-catalog/n01-states.svg) |
 | N02 | Save Project As | Current surface; proposed layout | [→](editor-ui-dialogs.md#n02) | [SVG](media/editor-ui-catalog/n02.svg) / [SVG](media/editor-ui-catalog/n02-states.svg) |
 | N03 | New project destination | Current surface; proposed layout | [→](editor-ui-dialogs.md#n03) | [SVG](media/editor-ui-catalog/n03.svg) / [SVG](media/editor-ui-catalog/n03-states.svg) |
@@ -95,7 +90,7 @@ Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer 
 | M03 | Tools menu | Current surface; proposed layout | [→](editor-ui-menus.md#m03) | [SVG](media/editor-ui-catalog/m03.svg) / [SVG](media/editor-ui-catalog/m03-states.svg) |
 | M04 | Windows menu | Current surface; proposed layout | [→](editor-ui-menus.md#m04) | [SVG](media/editor-ui-catalog/m04.svg) / [SVG](media/editor-ui-catalog/m04-states.svg) |
 | M05 | Workspace context menu | Proposed surface; not implemented | [→](editor-ui-menus.md#m05) | [SVG](media/editor-ui-catalog/m05.svg) / [SVG](media/editor-ui-catalog/m05-states.svg) |
-| M06 | Area-border menu | Proposed surface; not implemented | [→](editor-ui-menus.md#m06) | [SVG](media/editor-ui-catalog/m06.svg) / [SVG](media/editor-ui-catalog/m06-states.svg) |
+| M06 | Area-border menu | Current surface; proposed layout | [→](editor-ui-menus.md#m06) | [SVG](media/editor-ui-catalog/m06.svg) / [SVG](media/editor-ui-catalog/m06-states.svg) |
 | M07 | Graph Add Node search | Current surface; proposed layout | [→](editor-ui-menus.md#m07) | [SVG](media/editor-ui-catalog/m07.svg) / [SVG](media/editor-ui-catalog/m07-states.svg) |
 | M08 | Node actions menu | Proposed surface; not implemented | [→](editor-ui-menus.md#m08) | [SVG](media/editor-ui-catalog/m08.svg) / [SVG](media/editor-ui-catalog/m08-states.svg) |
 | M09 | Asset context menu | Current surface; proposed layout | [→](editor-ui-menus.md#m09) | [SVG](media/editor-ui-catalog/m09.svg) / [SVG](media/editor-ui-catalog/m09-states.svg) |
@@ -106,10 +101,25 @@ Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer 
 | C03 | Icon / pin help and feedback | Shared control family; proposed standard | [→](editor-ui-views.md#c03) | [SVG](media/editor-ui-catalog/c03.svg) / [SVG](media/editor-ui-catalog/c03-states.svg) |
 | C04 | Transforms, colour and standard controls | Shared control family; proposed standard | [→](editor-ui-views.md#c04) | [SVG](media/editor-ui-catalog/c04.svg) / [SVG](media/editor-ui-catalog/c04-states.svg) |
 | V11 | GPU graph / Deferred example | Current surface; proposed layout | [→](editor-ui-views.md#v11) | [SVG](media/editor-ui-catalog/v11.svg) / [SVG](media/editor-ui-catalog/v11-states.svg) |
-| V12 | Rust / scalar graph example | Current surface; proposed layout | [→](editor-ui-views.md#v12) | [SVG](media/editor-ui-catalog/v12.svg) / [SVG](media/editor-ui-catalog/v12-states.svg) |
 | V13 | Gameplay execution JSON | Current surface; proposed layout | [→](editor-ui-views.md#v13) | [SVG](media/editor-ui-catalog/v13.svg) / [SVG](media/editor-ui-catalog/v13-states.svg) |
 | D13 | Scene source operation | Current surface; proposed layout | [→](editor-ui-dialogs.md#d13) | [SVG](media/editor-ui-catalog/d13.svg) / [SVG](media/editor-ui-catalog/d13-states.svg) |
 | D14 | Rename object | Current surface; proposed layout | [→](editor-ui-dialogs.md#d14) | [SVG](media/editor-ui-catalog/d14.svg) / [SVG](media/editor-ui-catalog/d14-states.svg) |
+
+## Retired surfaces
+
+These are historical anchors and unchanged mockups, not available features or planned placeholders. Use the native path: [native-game.md](native-game.md).
+
+- [P12 — Custom / Rust — side by side](editor-ui-windows.md#p12)
+
+- [V06 — Rust visual-node inspector](editor-ui-views.md#v06)
+
+- [V07 — Rust / Text mode](editor-ui-views.md#v07)
+
+- [V08 — Rust / Graph mode](editor-ui-views.md#v08)
+
+- [V09 — Custom state recovery](editor-ui-views.md#v09)
+
+- [V12 — Rust / scalar graph example](editor-ui-views.md#v12)
 
 ## Verification and reproduction
 

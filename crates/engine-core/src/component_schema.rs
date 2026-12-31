@@ -1,8 +1,5 @@
 //! Source-owned component contracts, shared by authoring, runtime and export.
-use crate::{
-    AuthoredScene, EcsWorld, GameEntity, PropertySchema, PropertyScope, PropertyType,
-    ScriptContext, ScriptWorldInputs,
-};
+use crate::{AuthoredScene, GameEntity, PropertySchema, PropertyScope, PropertyType};
 pub use native_transform::TransformCodec;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -200,107 +197,6 @@ impl ComponentRegistry {
         }
     }
 
-    /// Package resolved entity DTOs in the gameplay Rust worker's wire format.
-    pub fn script_context(
-        &self,
-        time: f64,
-        dt: f64,
-        entities: Vec<GameEntity>,
-        active: &BTreeSet<String>,
-    ) -> ScriptContext {
-        let mut packet = ScriptContext::new(time, dt, Vec::with_capacity(entities.len()));
-        for entity in entities {
-            let id = entity.object.id;
-            packet.objects.push(entity.object);
-            if !entity.references.is_empty() {
-                packet.references.insert(id, entity.references);
-            }
-            for (name, value) in entity.components {
-                if active.contains(&name)
-                    && self.schema(&name).is_some()
-                    && let Value::Object(fields) = value
-                {
-                    packet
-                        .properties
-                        .components
-                        .entry(id)
-                        .or_default()
-                        .insert(name, fields.into_iter().collect());
-                }
-            }
-        }
-        packet
-    }
-
-    /// Project the current tick's ECS view into the gameplay Rust IPC packet.
-    /// Scene resolution has already applied defaults. Only copy payloads for
-    /// active registered attachments, preserving their exact property values.
-    pub fn script_context_from_world(
-        &self,
-        time: f64,
-        dt: f64,
-        world: &EcsWorld,
-        active: &BTreeSet<String>,
-    ) -> ScriptContext {
-        self.script_context_with_world_inputs(time, dt, world, active, None)
-    }
-
-    /// Apply the accepted program's allowlist before copying ECS data.
-    pub fn script_context_with_world_inputs(
-        &self,
-        time: f64,
-        dt: f64,
-        world: &EcsWorld,
-        active: &BTreeSet<String>,
-        inputs: Option<&ScriptWorldInputs>,
-    ) -> ScriptContext {
-        let mut packet = if inputs.is_none_or(|inputs| inputs.objects) {
-            ScriptContext::new(time, dt, world.objects_snapshot())
-        } else {
-            ScriptContext::without_world_queries(time, dt)
-        };
-        if inputs.is_none_or(|inputs| inputs.references) {
-            let reference = |id| {
-                let references = world.references(id)?;
-                (!references.is_empty()).then(|| (id, references.clone()))
-            };
-            if packet.world_queries_available {
-                packet.references.extend(
-                    packet
-                        .objects
-                        .iter()
-                        .map(|object| object.id)
-                        .filter_map(reference),
-                );
-            } else {
-                packet
-                    .references
-                    .extend(world.entity_ids().filter_map(reference));
-            }
-        }
-        let names = inputs.map_or(active, |inputs| &inputs.components);
-        for name in names.iter().filter(|name| {
-            (inputs.is_none() || active.contains(*name)) && self.schema(name).is_some()
-        }) {
-            for id in world.entities_with(&[name]) {
-                let fields = crate::hot_path_probe::custom_component(name, || {
-                    match world.component(id, name) {
-                        Some(Value::Object(fields)) => Some(fields.clone()),
-                        _ => None,
-                    }
-                });
-                if let Some(fields) = fields {
-                    packet
-                        .properties
-                        .components
-                        .entry(id)
-                        .or_default()
-                        .insert(name.clone(), fields.into_iter().collect());
-                }
-            }
-        }
-        packet
-    }
     pub(crate) fn has_semantic_validator(&self, id: &str) -> bool {
         self.entries
             .get(id)
@@ -911,7 +807,7 @@ mod native_transform {
     use bevy_reflect::{GetTypeRegistration, TypeRegistration};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    /// The stable scene and script shape. Bevy reflection is available to tools
+    /// The stable scene shape. Bevy reflection is available to tools
     /// independently of the format used by those two boundaries.
     #[derive(Serialize, Deserialize)]
     #[serde(remote = "Transform")]
@@ -1041,7 +937,7 @@ mod native_transform {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Transform, WorldObject};
+    use crate::{EcsWorld, Transform, WorldObject};
 
     #[test]
     fn builtin_contracts_only_install_neutral_render_data() {
@@ -1142,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn component_codec_preserves_sparse_authored_json_and_filters_script_packet() {
+    fn component_codec_preserves_sparse_authored_json_in_native_world() {
         let mut registry = ComponentRegistry::default();
         registry.register(schema()).unwrap();
         let mut disabled = schema();
@@ -1188,69 +1084,39 @@ mod tests {
             .unwrap();
         world.component_mut(id, "external.settings").unwrap()["speed"] = json!(3.);
 
-        let active = BTreeSet::from([
-            "external.settings".into(),
-            "external.settings.Unknown".into(),
-        ]);
-        let packet = registry.script_context_from_world(0., 0., &world, &active);
-        let compact = registry.script_context_with_world_inputs(
-            0.,
-            0.,
-            &world,
-            &active,
-            Some(&ScriptWorldInputs {
-                references: true,
-                components: BTreeSet::from([
-                    "external.settings".into(),
-                    "external.settings.disabled".into(),
-                    "external.settings.Unknown".into(),
-                ]),
-                ..Default::default()
-            }),
-        );
-        assert!(!compact.world_queries_available);
-        assert!(compact.objects.is_empty());
-        assert_eq!(compact.references, packet.references);
-        assert_eq!(compact.properties, packet.properties);
+        let entities = world.entities_snapshot();
+        let bytes = serde_json::to_vec(&entities).unwrap();
+        let restored: Vec<GameEntity> = serde_json::from_slice(&bytes).unwrap();
+        let restored = EcsWorld::from_entities(restored).unwrap();
         assert_eq!(
-            registry.script_context_with_world_inputs(
-                0.,
-                0.,
-                &world,
-                &active,
-                Some(&ScriptWorldInputs::default()),
-            ),
-            ScriptContext::without_world_queries(0., 0.),
-        );
-        let reference = registry.script_context(0., 0., world.entities_snapshot(), &active);
-        assert_eq!(
-            serde_json::to_vec(&packet).unwrap(),
-            serde_json::to_vec(&reference).unwrap()
-        );
-        let packet: ScriptContext =
-            serde_json::from_slice(&serde_json::to_vec(&packet).unwrap()).unwrap();
-        assert_eq!(
-            packet.objects.iter().map(|o| o.id).collect::<Vec<_>>(),
+            restored
+                .objects_snapshot()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
             [2, id]
         );
-        assert_eq!(packet.objects[0].parent, Some(id));
-        assert_eq!(packet.references[&2]["target"], id);
-        let value = |key| packet.component_property(id, "external.settings", key);
-        assert_eq!(value("speed"), Some(&json!(3.)));
-        let exact = value("Exact.Key").unwrap();
-        assert_eq!(exact.get("0"), Some(&Value::Null));
-        assert_eq!(exact["id"].as_u64(), Some(u64::MAX));
-        assert!(value("Exact").is_none());
-        assert!(value("missing").is_none());
-        let pairs = value("pairs").unwrap();
-        assert!(pairs[0].is_u64());
-        assert!(pairs[1].is_f64());
+        assert_eq!(restored.references(2).unwrap()["target"], id);
+        let fields = restored.component(id, "external.settings").unwrap();
+        assert_eq!(fields["speed"], json!(3.));
+        assert_eq!(fields["Exact.Key"]["0"], Value::Null);
+        assert_eq!(fields["Exact.Key"]["id"].as_u64(), Some(u64::MAX));
+        assert!(fields["pairs"][0].is_u64());
+        assert!(fields["pairs"][1].is_f64());
         assert_eq!(
-            pairs[2].as_f64().unwrap().to_bits(),
+            fields["pairs"][2].as_f64().unwrap().to_bits(),
             0.5084457492070562_f64.to_bits()
         );
-        assert!(!packet.properties.components[&id].contains_key("external.settings.disabled"));
-        assert!(!packet.properties.components[&id].contains_key("external.settings.Unknown"));
+        assert_eq!(
+            restored
+                .component(id, "external.settings.disabled")
+                .unwrap()["kept"],
+            true
+        );
+        assert_eq!(
+            restored.component(id, "external.settings.Unknown").unwrap()["kept"],
+            Value::Null
+        );
     }
 
     #[test]

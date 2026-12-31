@@ -1997,8 +1997,8 @@ dependencies = [
  "module-engine-content",
  "module-engine-core",
  "module-engine-host-services",
+ "module-engine-jobs",
  "module-engine-project",
- "module-engine-script",
  "serde",
  "serde_json",
 ]
@@ -2016,6 +2016,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "module-engine-jobs"
+version = "0.4.0"
 
 [[package]]
 name = "module-engine-native-ui"
@@ -2046,10 +2050,10 @@ dependencies = [
  "module-engine-game-ui",
  "module-engine-host",
  "module-engine-host-services",
+ "module-engine-jobs",
  "module-engine-native-ui",
  "module-engine-project",
  "module-engine-project-puzzle",
- "module-engine-script",
  "module-engine-vulkan",
  "png",
  "serde",
@@ -2077,21 +2081,6 @@ dependencies = [
  "module-engine-game-ui",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "module-engine-script"
-version = "0.4.0"
-dependencies = [
- "find-msvc-tools",
- "libc",
- "module-engine-core",
- "proc-macro2",
- "serde",
- "serde_json",
- "sha2",
- "syn 2.0.119",
- "thiserror 2.0.21",
 ]
 
 [[package]]

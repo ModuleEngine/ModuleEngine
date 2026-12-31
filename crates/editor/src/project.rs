@@ -14,6 +14,7 @@ use std::{
 /// Graph documents are also used as in-memory blueprints and decoder fixtures.
 /// Only an authored project can become a running Editor document.
 pub fn require_game(document: &GraphDocument) -> Result<(), String> {
+    module_engine_core::validate_native_only_document(document)?;
     if document.game.is_none() {
         return Err("This graph has no authored game (missing game section). Open an authored project or create one with --new empty. The source was not changed.".into());
     }
@@ -148,28 +149,29 @@ pub fn save_with_source_state(
 /// An exported source workspace in the current directory takes precedence over
 /// the build-time workspace, allowing a copied executable to locate its sources.
 pub fn source_root() -> PathBuf {
-    if let Ok(root) = crate::distribution::package_compile_root() {
-        return root;
+    // An installed native package remains the anchor even when it lacks Full
+    // sources. A Team installation must never borrow the build-time checkout.
+    if let Some(explicit) = std::env::var_os("MODULE_ENGINE_PACKAGE_ROOT") {
+        return explicit.into();
     }
-    // A damaged SDK still cannot borrow the native build-time workspace.
-    let mut anchors = vec![];
-    if let Some(root) = std::env::var_os("MODULE_ENGINE_PACKAGE_ROOT") {
-        anchors.push(PathBuf::from(root));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        anchors.push(cwd);
-    }
+    let mut anchors = Vec::new();
     if let Ok(exe) = std::env::current_exe()
-        && let Some(p) = exe.parent()
+        && let Some(parent) = exe.parent()
     {
-        anchors.push(p.into());
-        if let Some(parent) = p.parent() {
-            anchors.push(parent.into());
+        anchors.push(parent.to_path_buf());
+        if let Some(parent) = parent.parent() {
+            anchors.push(parent.to_path_buf());
         }
     }
-    if let Some(root) = anchors.into_iter().find(|p| p.join(".sdk").is_dir()) {
-        return root.join(".sdk");
+    if let Ok(current) = std::env::current_dir() {
+        anchors.push(current);
     }
+    if let Some(package) = anchors.into_iter().find(|root| {
+        root.join(crate::distribution::MANIFEST_NAME).is_file() || root.join(".sdk").is_dir()
+    }) {
+        return package;
+    }
+
     if let Ok(current) = std::env::current_dir()
         && fs::read_to_string(current.join("Cargo.toml"))
             .is_ok_and(|text| matching_workspace_version(&text, env!("CARGO_PKG_VERSION")))
@@ -241,6 +243,7 @@ pub fn export_with_package_root(
     asset_root: &Path,
     package_root: &Path,
 ) -> Result<PathBuf, String> {
+    module_engine_core::validate_native_only_document(document)?;
     let composition = crate::host::composition_at(package_root)?;
     let registry = composition.modules.clone();
     let mut packaged = document.clone();
@@ -503,7 +506,7 @@ fn copy_new(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
     if !source.exists() {
         return Ok(());
     }
@@ -669,13 +672,12 @@ pub fn export_team_with_package_root(
     }
     export_assets(asset_root, &assets, &target)?;
     export_assets(&resource, &headers, &target)?;
-    create_custom_sdk(&source, &target)?;
     #[cfg(windows)]
     fs::write(target.join("run.ps1"),
         "param([string]$Project='project.json')\n$ErrorActionPreference='Stop'\nPush-Location $PSScriptRoot\ntry { & (Join-Path $PSScriptRoot 'ModuleEngine.exe') $Project --profile team; if ($LASTEXITCODE -ne 0) { throw 'ModuleEngine failed' } } finally { Pop-Location }\n").map_err(|e|e.to_string())?;
     #[cfg(windows)]
     fs::write(target.join("README.md"),
-        "# ModuleEngine Team 0.4\n\nRun .\\ModuleEngine.exe from this directory, or use .\\run.ps1.\nEngine architecture and gameplay system order are frozen by .module-engine-package.json. Edit Project settings, authored scenes/templates, participating component values and scheduled gameplay Update Rust sources.\nRust Custom requires the pinned Rust/Cargo toolchain plus host MSVC/Windows SDK. Doctor: .\\scripts\\bootstrap.ps1 -Json. Explicit restoration: .\\scripts\\bootstrap.ps1 -Restore; tools/cache remain package-local. .sdk contains the pinned Core compilation SDK, not the native editor authoring workspace. Team never enables Engine from another source tree. This profile is an authoring policy, not a security sandbox.\n").map_err(|e|e.to_string())?;
+        "# ModuleEngine Team 0.4\n\nRun .\\ModuleEngine.exe from this directory, or use .\\run.ps1.\nEngine architecture and gameplay system order are frozen by .module-engine-package.json. Edit Project settings, authored scenes/templates and participating component values. Native gameplay is supplied by the installed game project. Team never enables Engine from another source tree. This profile is an authoring policy, not a security sandbox.\n").map_err(|e|e.to_string())?;
     #[cfg(unix)]
     write_unix_team_launcher(&target)?;
     packaged = module_engine_project::externalize_scenes(&packaged, false)?;
@@ -693,7 +695,7 @@ fn write_unix_team_launcher(target: &Path) -> Result<(), String> {
     fs::set_permissions(target.join("run.sh"), fs::Permissions::from_mode(0o755))
         .map_err(|error| error.to_string())?;
     fs::write(target.join("README.md"),
-        "# ModuleEngine Team 0.4\n\nRun `./run.sh` or `./ModuleEngine project.json --profile team`. Native binaries are specific to the OS and architecture that built this package. A working Vulkan driver and Wayland or X11 session are required for the Linux GUI.\n\nThe Engine architecture and gameplay system order are frozen by `.module-engine-package.json`. Project settings, authored scenes/templates, participating component values and scheduled gameplay Rust sources remain editable. Rust Custom requires the pinned native Rust/Cargo toolchain and native C/C++ linker. GPU shader editing requires the packaged Linux DXC (`tools/dxc/bin/dxc`, `tools/dxc/lib/libdxcompiler.so` and its system dependencies). No Windows SDK, PowerShell or Windows DXC is used by the Linux application. The `.sdk` directory contains the pinned Core compilation SDK; Team never enables Engine from another source tree. This profile is an authoring policy, not a security sandbox.\n")
+        "# ModuleEngine Team 0.4\n\nRun `./run.sh` or `./ModuleEngine project.json --profile team`. Native binaries are specific to the OS and architecture that built this package. A working Vulkan driver and Wayland or X11 session are required for the Linux GUI.\n\nThe Engine architecture and gameplay system order are frozen by `.module-engine-package.json`. Project settings, authored scenes/templates and participating component values remain editable. Native gameplay is supplied by the installed game project. GPU shader editing requires the packaged Linux DXC (`tools/dxc/bin/dxc`, `tools/dxc/lib/libdxcompiler.so` and its system dependencies). No Windows SDK, PowerShell or Windows DXC is used by the Linux application. Team never enables Engine from another source tree. This profile is an authoring policy, not a security sandbox.\n")
         .map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -761,106 +763,6 @@ fn add_game_assets_at(
             }
             manifest.register(id, &path, root)?;
         }
-    }
-    Ok(())
-}
-
-pub(crate) fn create_custom_sdk(source: &Path, target: &Path) -> Result<(), String> {
-    let sdk = target.join(".sdk");
-    fs::create_dir_all(&sdk).map_err(|e| e.to_string())?;
-    copy_new(
-        &source.join("engine-sdk.json"),
-        &sdk.join("engine-sdk.json"),
-    )?;
-    for relative in crate::distribution::sdk_core_sources() {
-        let output = sdk.join(relative);
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        copy_new(&source.join(relative), &output)?;
-    }
-    let root_manifest = fs::read_to_string(source.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let sdk_manifest = module_engine_script::sdk_workspace_manifest(&root_manifest)?;
-    fs::write(sdk.join("Cargo.toml"), sdk_manifest).map_err(|e| e.to_string())?;
-    let original_core = fs::read_to_string(source.join("crates/engine-core/Cargo.toml"))
-        .map_err(|e| e.to_string())?;
-    let mut core = String::new();
-    let mut skip_example = false;
-    for line in original_core.lines() {
-        if line.trim().starts_with('[') {
-            skip_example = line.trim() == "[[example]]";
-        }
-        if !skip_example {
-            core.push_str(line);
-            core.push('\n');
-        }
-    }
-    fs::write(sdk.join("crates/engine-core/Cargo.toml"), core).map_err(|e| e.to_string())?;
-    let origin_lock = fs::read_to_string(source.join("Cargo.lock")).map_err(|e| e.to_string())?;
-    fs::write(sdk.join("Cargo.lock"), &origin_lock).map_err(|e| e.to_string())?;
-    let compiler =
-        module_engine_script::ScriptCompiler::new(source.into(), target.join(".work/sdk-export"));
-    let mut command = std::process::Command::new(
-        compiler
-            .cargo_binary
-            .as_deref()
-            .unwrap_or_else(|| Path::new("cargo")),
-    );
-    command
-        .args([
-            "metadata",
-            "--offline",
-            "--format-version",
-            "1",
-            "--manifest-path",
-        ])
-        .arg(sdk.join("Cargo.toml"));
-    if let Some(p) = compiler.rustc_binary {
-        command.env("RUSTC", p);
-    }
-    if let Some(p) = compiler.cargo_home {
-        command.env("CARGO_HOME", p);
-    }
-    if let Some(p) = compiler.rustup_home {
-        command.env("RUSTUP_HOME", p);
-    }
-    if let Some(p) = compiler.rustup_toolchain {
-        command.env("RUSTUP_TOOLCHAIN", p);
-    }
-    if let Some(p) = compiler.target_dir {
-        command.env("CARGO_TARGET_DIR", p);
-    }
-    let output = command
-        .output()
-        .map_err(|e| format!("SDK lock normalization: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "SDK lock normalization failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    // Cargo may prune the workspace lock, but it may not select new package
-    // versions/sources merely because they happen to exist in a local cache.
-    fn packages(lock: &str) -> std::collections::BTreeSet<String> {
-        lock.split("[[package]]")
-            .skip(1)
-            .map(|block| {
-                block
-                    .lines()
-                    .filter(|line| {
-                        let line = line.trim();
-                        line.starts_with("name =")
-                            || line.starts_with("version =")
-                            || line.starts_with("source =")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .collect()
-    }
-    let sdk_lock = fs::read_to_string(sdk.join("Cargo.lock")).map_err(|e| e.to_string())?;
-    if !packages(&sdk_lock).is_subset(&packages(&origin_lock)) {
-        return Err("SDK dependencies differ from the authoritative source Cargo.lock".into());
     }
     Ok(())
 }
@@ -1018,10 +920,8 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), bytes);
         let mut current = crate::host::settings_demo_document(WorldKind::Objects);
         current
-            .custom_sources
-            .get_mut("speed")
-            .unwrap()
-            .push_str("// Preserved source comment\n");
+            .shader_sources
+            .insert("preserved".into(), "// Preserved HLSL comment\n".into());
         save(&file, &current).unwrap();
         assert_eq!(read(&file).unwrap(), current);
         let accepted = fs::read(&file).unwrap();
@@ -1130,8 +1030,13 @@ mod tests {
         );
         cleanup(&temp);
     }
-    #[test]
-    fn composition_pins_schema_owner_independently_of_its_consumer() {
+
+    const SCHEMA_CONSUMER: &str = "fixture.consumer";
+
+    fn with_schema_consumer(
+        mut composition: module_engine_core::CompositionContext,
+        component: &str,
+    ) -> module_engine_core::CompositionContext {
         use module_engine_core::*;
         struct Consumer;
         impl ExecutableSystem for Consumer {
@@ -1143,6 +1048,44 @@ mod tests {
                 Ok(())
             }
         }
+        composition
+            .systems
+            .register(
+                SystemDescriptor {
+                    id: SCHEMA_CONSUMER.into(),
+                    state_schema: "consumer/1".into(),
+                    components: vec![component.into()],
+                    ports: vec![],
+                    requires: vec![],
+                },
+                |_| Ok(Box::new(Consumer)),
+            )
+            .unwrap();
+        let mut result = CompositionContext::new(composition.modules, composition.systems).unwrap();
+        result.animation = composition.animation;
+        result
+    }
+
+    fn schema_consumer_execution() -> module_engine_core::ExecutionGraph {
+        use module_engine_core::{ExecutionGraph, SystemNode, SystemStage};
+        ExecutionGraph {
+            resources: vec![],
+            stages: vec![SystemStage {
+                name: "Update".into(),
+                nodes: vec![SystemNode {
+                    id: "consumer".into(),
+                    module: SCHEMA_CONSUMER.into(),
+                    params: serde_json::json!({}),
+                    bindings: Default::default(),
+                    after: vec![],
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn composition_pins_schema_owner_independently_of_its_consumer() {
+        use module_engine_core::ComponentSchema;
         let mut composition = crate::host::composition_at(&source_root()).unwrap();
         composition
             .systems
@@ -1162,39 +1105,13 @@ mod tests {
                 requires_components: vec![],
             })
             .unwrap();
-        composition
-            .systems
-            .register(
-                SystemDescriptor {
-                    id: "fixture.consumer".into(),
-                    state_schema: "consumer/1".into(),
-                    components: vec!["fixture.data".into()],
-                    ports: vec![],
-                    requires: vec![],
-                },
-                |_| Ok(Box::new(Consumer)),
-            )
-            .unwrap();
-        let composition =
-            CompositionContext::new(composition.modules, composition.systems).unwrap();
+        let composition = with_schema_consumer(composition, "fixture.data");
         let mut document = crate::source_modules::tests::document();
-        document.game.as_mut().unwrap().execution = ExecutionGraph {
-            resources: vec![],
-            stages: vec![SystemStage {
-                name: "Update".into(),
-                nodes: vec![SystemNode {
-                    id: "consumer".into(),
-                    module: "fixture.consumer".into(),
-                    params: serde_json::json!({}),
-                    bindings: Default::default(),
-                    after: vec![],
-                }],
-            }],
-        };
+        document.game.as_mut().unwrap().execution = schema_consumer_execution();
         stamp_composition_versions(&mut document, &composition).unwrap();
         assert_eq!(document.module_versions["fixture.owner"], "0.7.0");
         assert_eq!(
-            document.module_versions["fixture.consumer"],
+            document.module_versions[SCHEMA_CONSUMER],
             env!("CARGO_PKG_VERSION")
         );
         document
@@ -1277,7 +1194,7 @@ mod tests {
         }
         for path in [
             "crates/render-vulkan/Cargo.toml",
-            "crates/runtime-script/Cargo.toml",
+            "crates/jobs/Cargo.toml",
             "crates/project-tools/Cargo.toml",
             "scripts/bootstrap.ps1",
             "toolchain-manifest.json",
@@ -1329,7 +1246,7 @@ mod tests {
         assert!(!output.join(".work").exists());
         assert!(!output.join("target").exists());
         let restored = read(&output.join("project.json")).unwrap();
-        assert_eq!(restored.custom_sources, doc.custom_sources);
+        assert_eq!(restored.shader_sources, doc.shader_sources);
         assert_eq!(restored.shader_sources, doc.shader_sources);
         let manifest = AssetManifest::from_value(&restored.asset_manifest).unwrap();
         manifest.verify(&output).unwrap();
@@ -1497,71 +1414,65 @@ mod tests {
     }
 
     #[test]
-    fn custom_only_schema_consumers_select_the_owner_package_without_activating_gameplay_or_audio()
-    {
+    fn native_component_consumers_select_the_owner_package_without_activating_gameplay_or_audio() {
+        use crate::engine_profiles::{ProfileKind, attach, from_blueprint};
+        use module_engine_player::native_features::installed_native_features;
+
         let backend = module_engine_vulkan::resource_root();
-        let composition = crate::host::composition_at(&backend).unwrap();
-        for (component, owner, expected, unexpected, mut document) in [
+        let installed = crate::host::composition_at(&backend).unwrap();
+        let mut catalog = installed_native_features().unwrap();
+        // Only the consumer is part of the base. Owner mappings come from Player.
+        catalog.register_base([SCHEMA_CONSUMER.into()]).unwrap();
+        for (component, owner, kind, expected, mut document) in [
             (
                 "health",
                 "game.health",
+                ProfileKind::Arpg,
                 "arpg",
-                "puzzle",
                 crate::game_host::demo_document(),
             ),
             (
                 "puzzle.board",
                 "puzzle.turn",
+                ProfileKind::Puzzle,
                 "puzzle",
-                "arpg",
                 crate::game_host::puzzle_document(),
             ),
         ] {
-            let mut game = module_engine_core::GameProject::empty();
-            game.execution = module_engine_core::ExecutionGraph {
-                resources: [
-                    ("world", "GameWorld"),
-                    ("input", "GameInput"),
-                    ("events", "GameEvents"),
-                ]
-                .into_iter()
-                .map(|(name, data_type)| module_engine_core::SystemResource {
-                    name: name.into(),
-                    data_type: data_type.into(),
-                    external: true,
-                    initial: serde_json::Value::Null,
+            let composition = with_schema_consumer(installed.clone(), component);
+            let original_game = document.game.as_ref().unwrap();
+            let source = original_game
+                .scenes
+                .keys()
+                .flat_map(|scene| {
+                    original_game
+                        .resolve_scene_with_registry(scene, &composition.systems)
+                        .unwrap()
                 })
-                .collect(),
-                stages: vec![module_engine_core::SystemStage {
-                    name: "Custom schema consumer".into(),
-                    nodes: vec![module_engine_core::SystemNode {
-                        id: "consumer".into(),
-                        module: "custom.rust.update".into(),
-                        params: serde_json::json!({"source_id":"schema-consumer","components":[component]}),
-                        bindings: ["world", "input", "events"]
-                            .into_iter()
-                            .map(|name| (name.into(), name.into()))
-                            .collect(),
-                        after: vec![],
-                    }],
-                }],
-            };
+                .find(|entity| entity.components.contains_key(component))
+                .expect("real schema owner fixture");
+            let mut game = module_engine_core::GameProject::empty();
+            let mut object = module_engine_core::AuthoredObject::new(source.object);
+            object.object.parent = None;
+            object
+                .components
+                .insert(component.into(), source.components[component].clone());
+            game.scenes.get_mut("empty").unwrap().objects.push(object);
             document.game = Some(game);
-            document.custom_sources = std::collections::BTreeMap::from([(
-                "schema-consumer".into(),
-                "fn update(_ctx: &mut ScriptContext) {}".into(),
-            )]);
-            let identity = module_engine_project::EngineProfile::from_document(&document)
-                .unwrap()
-                .identity;
-            composition
-                .capture_lock(
-                    &document,
-                    identity,
-                    Some(module_engine_core::SdkIdentity::current()),
-                )
-                .unwrap()
-                .apply_to(&mut document);
+            let profile = from_blueprint(&document, &composition, kind).unwrap();
+            attach(&mut document, &composition, &profile).unwrap();
+
+            // Authored data and available modules alone must not opt into a package.
+            let idle = composition.required_contracts(&document).unwrap();
+            assert!(!idle.module_versions.contains_key(owner));
+            assert!(!idle.component_schemas.contains_key(component));
+            let mut baseline = catalog.select_document(&document, &composition).unwrap();
+            for feature in ["arpg", "puzzle", "audio"] {
+                assert!(!baseline.contains(feature), "{component}: {feature}");
+            }
+
+            document.game.as_mut().unwrap().execution = schema_consumer_execution();
+            attach(&mut document, &composition, &profile).unwrap();
             let game = document.game.as_ref().unwrap();
             assert!(
                 composition
@@ -1570,12 +1481,30 @@ mod tests {
                     .is_empty()
             );
             let required = composition.required_contracts(&document).unwrap();
-            assert!(required.module_versions.contains_key(owner));
-            assert!(required.component_schemas.contains_key(component));
-            let key = crate::game_package::native_feature_key(&document, &backend).unwrap();
-            let features = key.split('-').collect::<std::collections::BTreeSet<_>>();
-            assert!(features.contains(expected));
-            assert!(!features.contains(unexpected) && !features.contains("audio"));
+            assert!(required.module_versions.contains_key(owner), "{component}");
+            assert_eq!(required.component_schemas[component].owner_module, owner);
+            assert!(required.system_state_schemas.contains_key(SCHEMA_CONSUMER));
+            assert!(!required.system_state_schemas.contains_key(owner));
+            let features = catalog.select_document(&document, &composition).unwrap();
+            baseline.insert(expected.into());
+            assert_eq!(features, baseline, "{component}");
+
+            let selected =
+                module_engine_player::composition_for_features(&backend, &features).unwrap();
+            let subset = with_schema_consumer(selected, component);
+            profile
+                .validate_with_sdk(
+                    &document,
+                    &subset,
+                    Some(&module_engine_core::SdkIdentity::current()),
+                )
+                .unwrap();
+            let errors: Vec<_> = subset
+                .validate_document(&document)
+                .into_iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .collect();
+            assert!(errors.is_empty(), "{component}: {errors:?}");
         }
     }
 }

@@ -34,7 +34,7 @@ Do not introduce dummy `GameContribution` entries for utility modules: the curre
 
 The legacy single-level Puzzle and Two Arenas remain regression consumers. Old authored limits and data must either retain their documented meaning or undergo an explicit source-owned migration; G1's unlimited policy must not silently reinterpret unrelated files. Authored documents, runtime attempts and per-user game saves are distinct. Editor Play must not overwrite the user's shipping profile. Unknown JSON remains opaque under existing contracts.
 
-Storage is opt-in and uses an application-chosen writable root, never an implicit write into a relocated read-only package. Missing optional services perform no IO or endpoint allocation. A corrupt, foreign or incompatible save must produce a diagnostic and preserve previous bytes; an opaque save is not a serialized executor, GPU device or Custom process. Only committed accepted gameplay may be persisted. Utility registration must not change the primary game camera or UI by incidental ordering.
+Storage is opt-in and uses an application-chosen writable root, never an implicit write into a relocated read-only package. Missing optional services perform no IO or endpoint allocation. A corrupt, foreign or incompatible save must produce a diagnostic and preserve previous bytes; an opaque save is not a serialized executor, GPU device or live process. Only committed accepted gameplay may be persisted. Utility registration must not change the primary game camera or UI by incidental ordering.
 
 ## Verification and exit criteria
 

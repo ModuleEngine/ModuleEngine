@@ -221,15 +221,13 @@ fn fixture(
 ) -> (
     GameHost,
     Arc<Mutex<Trace>>,
-    module_engine_script::TestArtifactGuard,
+    module_engine_jobs::TestArtifactGuard,
 ) {
-    let temp =
-        module_engine_script::TestArtifactGuard::new(&std::env::temp_dir(), "r16-extraction")
-            .unwrap();
+    let temp = module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "r16-extraction")
+        .unwrap();
     let root = super::test_support::workspace_root();
     let mut modules = ModuleRegistry::builtin();
     let mut document = demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     document
         .root
         .nodes
@@ -336,10 +334,8 @@ fn fixture(
         HostOptions {
             asset_root: temp.path().into(),
             backend_root: Some(root),
-            compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

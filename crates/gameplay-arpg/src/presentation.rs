@@ -1,4 +1,4 @@
-use crate::{GameStateExt, GameStatus, legacy_input};
+use crate::{GameStateExt, GameStatus};
 use crate::{manifest::MANIFEST, project::audio_active, queries::player_id};
 use module_engine_core::{Camera, GameContribution, GameProject, GameState, HostServiceRequest};
 
@@ -10,7 +10,7 @@ pub fn host_contribution() -> GameContribution {
         initial_camera,
         follow_target,
         decorate_snapshot: apply_hit_flashes,
-        script_input: legacy_input,
+
         validate_event: crate::validate_event,
         validate_state: |game| crate::state::read_frame(game).map(|_| ()),
         service_requests,

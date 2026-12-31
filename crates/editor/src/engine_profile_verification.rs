@@ -226,7 +226,7 @@ fn rejected_publications(
             Some(sdk),
         )?
         .apply_to(&mut wrong_sdk);
-    let compile_root = distribution.compile_root()?;
+    let native_root = distribution.native_root()?;
     let asset_root = source.parent().ok_or("Migrated project folder missing")?;
     let mut results = BTreeMap::new();
     for (name, candidate) in [
@@ -243,15 +243,10 @@ fn rejected_publications(
             "Rejected Save As published project metadata",
         )?;
         let package = case.join(format!("rejected-{name}-player"));
-        let export_error = crate::game_package::export(
-            &candidate,
-            asset_root,
-            &distribution.package_root,
-            &compile_root,
-            &package,
-        )
-        .err()
-        .ok_or_else(|| format!("Invalid {name} unexpectedly exported"))?;
+        let export_error =
+            crate::game_package::export(&candidate, asset_root, &native_root, &package)
+                .err()
+                .ok_or_else(|| format!("Invalid {name} unexpectedly exported"))?;
         require(
             !package.exists(),
             "Rejected Player export published its destination",
@@ -287,10 +282,8 @@ fn controller_compatibility(
         HostOptions {
             asset_root: asset_root.into(),
             backend_root: Some(distribution.package_root.clone()),
-            compile_root: Some(distribution.compile_root()?),
             render: RenderMode::Headless { world_node },
             services,
-            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: false,
         },
         None,
@@ -325,21 +318,8 @@ fn controller_compatibility(
         .events()
         .iter()
         .any(|event| event.name == controller.native_event);
-    let mut state = Value::Null;
     for _ in 0..90 {
-        state = host
-            .slots
-            .get(fixtures.controller_source)
-            .ok_or("Expected authored controller Custom slot")?
-            .lock()
-            .map_err(|_| "Controller slot poisoned")?
-            .state()
-            .map_err(|error| error.to_string())?;
-        if state
-            .get(controller.counter)
-            .and_then(Value::as_u64)
-            .is_some_and(|hits| hits > 0)
-        {
+        if saw_hit {
             break;
         }
         host.step(DT, &GameInput::default())?;
@@ -349,16 +329,9 @@ fn controller_compatibility(
             .iter()
             .any(|event| event.name == controller.native_event);
     }
-    require(
-        saw_hit
-            && state
-                .get(controller.counter)
-                .and_then(Value::as_u64)
-                .is_some_and(|hits| hits > 0),
-        "Authored controller did not count a native Hit event",
-    )?;
+    require(saw_hit, "Native controller did not observe a Hit event")?;
     Ok(
-        json!({"real_headless_host":true,"services_enabled":false,"unchanged_authored_source":true,"legacy_input_interact":true,"interaction_color":controller.color,"interaction_sound_event":interact_event,"native_hit_seen":saw_hit,"accepted_custom_state":state}),
+        json!({"real_headless_host":true,"services_enabled":false,"native_controller":true,"legacy_input_interact":true,"interaction_color":controller.color,"interaction_sound_event":interact_event,"native_hit_seen":saw_hit}),
     )
 }
 
@@ -528,8 +501,7 @@ fn export_relocate(
     let exported = crate::game_package::export(
         document,
         asset_root,
-        &distribution.package_root,
-        &distribution.compile_root()?,
+        &distribution.native_root()?,
         &destination,
     )?;
     let manifest: crate::game_package::PlayerManifest =
@@ -675,10 +647,6 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
             "Explicitly migrated project did not reopen unchanged",
         )?;
         require(
-            reopened.custom_sources == legacy.custom_sources,
-            "Migration rewrote authored Custom source",
-        )?;
-        require(
             (fixtures.effective_values)(&reopened, false, &composition.systems)? == before_bosses,
             "Migration changed the effective boss victory rule",
         )?;
@@ -717,12 +685,8 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
             "Empty inherited implicit game-specific gameplay",
         )?;
         require(
-            !empty
-                .document
-                .custom_sources
-                .contains_key(fixtures.controller_source)
-                && EngineProfile::from_document(&empty.document)?.identity == profile.identity,
-            "Empty copied project controller or changed inherited identity",
+            EngineProfile::from_document(&empty.document)?.identity == profile.identity,
+            "Empty changed inherited Engine identity",
         )?;
         project::save(&empty.path, &empty.document)?;
         require(

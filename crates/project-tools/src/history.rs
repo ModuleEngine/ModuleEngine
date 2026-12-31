@@ -302,6 +302,7 @@ pub fn save_document_with_backup(
     path: &Path,
     document: &GraphDocument,
 ) -> Result<Option<PathBuf>, String> {
+    module_engine_core::validate_native_only_document(document)?;
     if document
         .game
         .as_ref()
@@ -429,11 +430,52 @@ mod tests {
     use super::*;
     use module_engine_core::{WorldKind, demo_document};
     #[test]
+    fn legacy_rust_refusal_preserves_authored_bytes_and_native_save_target() {
+        let root = std::env::temp_dir().join(format!("native-refusal-{}", unique_id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("project.json");
+        let document = demo_document(WorldKind::Objects);
+        let mut legacy = serde_json::to_value(&document).unwrap();
+        legacy["custom_sources"] = serde_json::json!({"old":"fn broken("});
+        let bytes = serde_json::to_vec_pretty(&legacy).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert!(
+            read_document_strict(&path)
+                .unwrap_err()
+                .contains("legacy Custom Rust")
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        legacy["scene_storage_version"] = serde_json::json!(1);
+        legacy["game"] = serde_json::json!({"scene_assets":{"missing":{"id":"missing", "path":"scenes/missing.scene.json"}}});
+        let external = serde_json::to_vec_pretty(&legacy).unwrap();
+        fs::write(&path, &external).unwrap();
+        assert!(
+            read_document_strict(&path)
+                .unwrap_err()
+                .contains("legacy Custom Rust")
+        );
+        assert_eq!(fs::read(&path).unwrap(), external);
+        fs::write(&path, &bytes).unwrap();
+        let mut unsupported = document;
+        unsupported.root.nodes[2].subgraph.as_mut().unwrap().nodes[0].module =
+            "custom.rust.update".into();
+        assert!(
+            save_document_with_backup(&path, &unsupported)
+                .unwrap_err()
+                .contains("legacy Custom Rust")
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        remove_test_directory(&root);
+    }
+
+    #[test]
     fn undo_redo_restores_nested_graph_and_source_and_truncates_branch() {
         let initial = demo_document(WorldKind::Objects);
         let mut history = SnapshotHistory::new(initial.clone(), 3);
         let mut a = initial.clone();
-        a.custom_sources.insert("speed".into(), "fn broken(".into());
+        a.shader_sources
+            .insert("speed".into(), "float broken(".into());
         a.root.nodes[2].subgraph.as_mut().unwrap().nodes[1].label = "Changed pass".into();
         assert!(history.record("edit source + nested pass", &a));
         assert!(!history.record("same", &a));

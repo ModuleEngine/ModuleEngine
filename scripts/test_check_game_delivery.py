@@ -31,7 +31,7 @@ def seal(files, folder, features):
 
 
 def project(name, scenes):
-    empty = {"custom_sources": {}, "shader_sources": {}}
+    empty = {"shader_sources": {}}
     return {"name": name, "schema_version": 4, **empty, "engine_profile": {"blueprint": empty},
             "game": {"scenes": scenes}}
 
@@ -54,8 +54,12 @@ def garden():
                                        for i, (name, data) in enumerate(assets.items())}}
     files.update(assets)
     files.update({"Player.exe": b"test game", "project.json": encode(doc),
-                  ".spirv/v1-" + "a" * 64 + ".spv": b"\x03\x02\x23\x07",
+                  ".spirv/v1-" + "a" * 64 + ".spv": b"\x03\x02\x23\x07" + bytes(16),
                   ".textures/" + "a" * 64 + ".bc": b"MEBC0001"})
+    key = "v1-" + "a" * 64
+    files["spirv.json"] = encode({"schema": 1, "bindings": [
+        {"id": {"kind": "fixed", "program": "test", "entry": "main", "profile": "ps_6_0"}, "artifact": key,
+         "sha256": gate.digest(files[".spirv/" + key + ".spv"])}]})
     seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
     return files
 
@@ -79,6 +83,17 @@ class DeliveryTests(unittest.TestCase):
         files["B/content/application.json"] = b"{}"
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             gate.check(self.zip(files), "counter")
+
+    def test_sealed_stale_empty_script_maps_are_not_native_output(self):
+        for nested in [False, True]:
+            files = counter()
+            doc = json.loads(files["content/project.json"])
+            owner = doc["engine_profile"]["blueprint"] if nested else doc
+            owner["custom_sources"] = {}
+            files["content/project.json"] = encode(doc)
+            seal(files, "content/", ["ui"])
+            with self.assertRaisesRegex(ValueError, "native-only"):
+                gate.check(self.zip(files), "counter")
 
     def test_embedded_code_is_rejected_even_if_sealed(self):
         for field in ["custom_sources", "shader_sources"]:
@@ -123,6 +138,55 @@ class DeliveryTests(unittest.TestCase):
         seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
         with self.assertRaisesRegex(ValueError, "First Seed asset"):
             gate.check(self.zip(files), "first-seed")
+
+    def test_manifest_content_and_embedded_hlsl_are_checked_even_after_resealing(self):
+        raw = garden()
+        path = next(name for name in raw if name.endswith(".spv"))
+        index = json.loads(raw["spirv.json"])
+        index["bindings"] *= 2
+        for changes, reason in [
+            ({path: raw[path][:-1] + b"x"}, "corrupt SPIR-V"),
+            ({"spirv.json": encode(index)}, "Duplicate shader variant"),
+            ({"Player.exe": b"exe[[vk::binding(0,0)]]"}, "authoring marker"),
+        ]:
+            files = {**raw, **changes}
+            seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                gate.check(self.zip(files), "first-seed")
+
+    def test_shader_ids_follow_the_same_schema_and_optional_field_identity_as_the_loader(self):
+        raw = garden()
+        index = json.loads(raw["spirv.json"])
+        [entry] = index["bindings"]
+        key = dict(kind="pass", module="gpu.forward", variant="compatibility", entry="main",
+                   profile="ps_6_0", geometry=True, lighting="ggx", surface=False,
+                   deferred_surface=False, clustered=False, shadows=False, environment=False)
+        integer = {**entry, "id": {**key, "surface": 0}}
+        missing = {**entry, "id": {"kind": "fixed"}}
+        extra = {**entry, "id": {**entry["id"], "unknown": 1}}
+        absent = {**entry, "id": key}
+        explicit = {**entry, "id": dict(key, vertex_program=None, source_id=None)}
+        for schema, entries, message in [(True, [entry], "manifest"), (1, [integer], "variant ID"),
+                                          (1, [missing], "variant ID"), (1, [extra], "variant ID"),
+                                          (1, [absent, explicit], "Duplicate shader variant")]:
+            files = {**raw, "spirv.json": encode({"schema": schema, "bindings": entries})}
+            seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, message):
+                gate.check(self.zip(files), "first-seed")
+        self.assertNotEqual(gate.variant_key(key), gate.variant_key(dict(key, vertex_program="stock")))
+
+    def test_project_note_with_embedded_shader_is_rejected_after_resealing(self):
+        for source in (
+            "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv, 0, 1); }",
+            "[ NuMtHrEaDs(1, 1, 1)] void run() {}",
+        ):
+            raw = garden()
+            doc = json.loads(raw["project.json"])
+            doc["properties"] = {"inactive": {"global": {"owner": {"notes": {"body": source}}}}}
+            raw["project.json"] = encode(doc).replace(b"SV_Target", br"SV_\u0054arget")
+            seal(raw, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "shader source"):
+                gate.check(self.zip(raw), "first-seed")
 
     def test_native_garden_reseals_one_executable_and_leaves_the_input_untouched(self):
         original = garden()

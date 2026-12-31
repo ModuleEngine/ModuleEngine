@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from PIL import Image, ImageChops
+from PIL import Image
 from mf72_player_ab import digest, git, read, require, write
 
 EXE = "sample-counter-game.exe"
@@ -84,6 +84,22 @@ def capture(src, dest, out, expected):
     return frame, {"exit": child.returncode, "size": frame.size, "png": digest(png), "files": expected}
 
 
+def changed_object_pixels(a, edited):
+    """The same lit object changes only its red component, away from the HUD."""
+    require(a.size == edited.size, "Mismatched capture dimensions")
+    width, height = a.size
+    before, after = a.load(), edited.load()
+    count = 0
+    for y in range(height // 3, 3 * height // 4):
+        for x in range(width // 3, 2 * width // 3):
+            r, g, b = before[x, y]
+            red, green, blue = after[x, y]
+            if r > g > b and green > blue > red and (g, b) == (green, blue):
+                count += 1
+    require(count * 100 >= width * height, "Missing authored color change on the central object")
+    return count
+
+
 def main(output):
     work = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"])
     queue = Path("E:/ModuleEngine-queue")
@@ -96,10 +112,9 @@ def main(output):
     frames, reports = {}, {}
     for label in VARIANTS:
         frames[label], reports[label] = capture(src / label, work / label, out, hashes[label])
-    a, b = frames["A"], frames["A-data"]
-    require(a.size == b.size and ImageChops.difference(a, b).getbbox() is not None,
-            "Changed authored data did not change the rendering")
+    changed = changed_object_pixels(frames["A"], frames["A-data"])
     write(out / "summary.json", {"package_job": int(src.parents[1].name), "captures": reports,
+          "changed_object_pixels": changed,
           "source": os.environ["MODULE_ENGINE_QUEUE_SOURCE"], "os_display_measured": False,
           "manual_check": "Inspect both authored colors on the object. UI differences alone do not qualify."})
 

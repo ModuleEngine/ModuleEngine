@@ -85,7 +85,6 @@ pub mod profile_verification {
         pub source: ProjectTemplate,
         pub comparison: ProjectTemplate,
         pub comparison_empty_assets: bool,
-        pub controller_source: &'static str,
         pub effective_values: EffectiveValues,
         pub prepare_controller:
             fn(&mut GraphDocument, &SystemRegistry) -> Result<Controller, String>,
@@ -99,7 +98,6 @@ pub mod profile_verification {
         pub interaction_field: &'static str,
         pub interaction_value: &'static str,
         pub native_event: &'static str,
-        pub counter: &'static str,
     }
 
     pub fn fixtures() -> Result<Fixtures, String> {
@@ -109,7 +107,6 @@ pub mod profile_verification {
                 source: ProjectTemplate::TwoArenas,
                 comparison: ProjectTemplate::Puzzle,
                 comparison_empty_assets: true,
-                controller_source: "game-controller",
                 effective_values,
                 prepare_controller,
             })
@@ -247,7 +244,6 @@ pub mod profile_verification {
             interaction_field: "cue",
             interaction_value: "hit",
             native_event: "Hit",
-            counter: "hits",
         })
     }
 }

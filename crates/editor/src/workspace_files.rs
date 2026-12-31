@@ -1,7 +1,7 @@
 //! Author project creation/relocation. Engine installation and editable game
 //! resources have separate roots; saving never creates a runtime projection.
 use crate::distribution::{Distribution, ProjectEngineBinding, project_binding_path};
-use module_engine_core::{AuthoredScene, GameProject, GraphDocument, ModuleRegistry, ScriptMode};
+use module_engine_core::{AuthoredScene, GameProject, GraphDocument};
 use module_engine_project::{
     AssetManifest, collect_hlsl_dependencies, hash_bytes, hash_file, normalize_relative,
     resolve_relative,
@@ -17,8 +17,6 @@ pub use module_engine_editor_composition::ProjectTemplate;
 
 pub(crate) const EMPTY_PROJECT_NAME: &str = "New project";
 
-const EMPTY_GAME_UPDATE: &str =
-    "// module-engine-inputs: {}\nfn update(_ctx: &mut ScriptContext) {}\n";
 #[derive(Clone, Debug)]
 pub struct SavedProject {
     pub path: PathBuf,
@@ -26,7 +24,7 @@ pub struct SavedProject {
 }
 
 /// Explicitly migrate into another project. Preparation validates all contracts,
-/// resources and active Rust candidates before publication can create output.
+/// resources and active native systems before publication can create output.
 pub fn migrate_copy(
     source_path: &Path,
     destination_path: &Path,
@@ -59,57 +57,6 @@ pub fn migrate_copy(
     // This checks actual referenced model/texture dependencies as well as the
     // complete author resource set, with no world/simulation construction.
     let files = collect_resources(&candidate.document, asset_root, &distribution.package_root)?;
-    let mut scripts = BTreeMap::new();
-    let modules = crate::host::registry_at(&distribution.package_root)?;
-    fn root_scripts(
-        graph: &module_engine_core::Graph,
-        modules: &ModuleRegistry,
-        scripts: &mut BTreeMap<String, module_engine_script::ScriptKind>,
-    ) {
-        for node in &graph.nodes {
-            if let Some(mode) = modules.script_mode(&node.module)
-                && let Some(id) = node
-                    .params
-                    .get("source_id")
-                    .and_then(serde_json::Value::as_str)
-            {
-                scripts.insert(
-                    id.into(),
-                    if mode == ScriptMode::Scalar {
-                        module_engine_script::ScriptKind::Speed
-                    } else {
-                        module_engine_script::ScriptKind::Update
-                    },
-                );
-            }
-            if let Some(inner) = &node.subgraph {
-                root_scripts(inner, modules, scripts);
-            }
-        }
-    }
-    root_scripts(&candidate.document.root, &modules, &mut scripts);
-    if let Some(game) = &candidate.document.game {
-        for id in crate::game_host::script_ids(game, &modules) {
-            scripts.insert(id, module_engine_script::ScriptKind::Update);
-        }
-    }
-    if !scripts.is_empty() {
-        let compiler_root = distribution.compile_root()?;
-        let compiler = module_engine_script::ScriptCompiler::new(
-            compiler_root.clone(),
-            compiler_root.join(".work/migration-scripts"),
-        );
-        for (id, kind) in scripts {
-            let text = candidate
-                .document
-                .custom_sources
-                .get(&id)
-                .ok_or_else(|| format!("Missing migration Custom '{id}'"))?;
-            compiler
-                .compile_kind(text, kind)
-                .map_err(|e| e.to_string())?;
-        }
-    }
     if fs::read(&source).map_err(|e| e.to_string())? != raw {
         return Err("Source changed during migration preparation".into());
     }
@@ -187,27 +134,6 @@ pub(super) fn template_document_with_registry(
         document.engine = profile.blueprint.engine.clone();
         document.shader_sources = profile.blueprint.shader_sources.clone();
     }
-    let engine_sources = if distribution.can_author_engine() {
-        crate::engine_profiles::engine_sources(&document)
-    } else {
-        let project_ids = current
-            .game
-            .as_ref()
-            .map(|game| crate::game_host::script_ids(game, &composition.modules))
-            .unwrap_or_default();
-        current
-            .custom_sources
-            .iter()
-            .filter(|(id, _)| !project_ids.contains(*id))
-            .map(|(id, source)| (id.clone(), source.clone()))
-            .collect()
-    };
-    document.custom_sources = engine_sources;
-    for (id, source) in &mut document.custom_sources {
-        if distribution.can_edit_custom_source(id, current, &composition.modules) {
-            *source = "fn update(_ctx: &mut ScriptContext) {}\n".into();
-        }
-    }
     document.asset_manifest = serde_json::Value::Null;
     document.project = Default::default();
     if template == ProjectTemplate::Empty {
@@ -226,11 +152,8 @@ pub(super) fn template_document_with_registry(
                 && let Some(existing) = &current.game
             {
                 // A Team installation explicitly freezes its execution contract.
-                // Reuse that contract with fresh project code, not old logic.
+                // Reuse that native execution contract with fresh authored scene data.
                 game.execution = existing.execution.clone();
-                for id in crate::game_host::script_ids(&game, &composition.modules) {
-                    document.custom_sources.insert(id, EMPTY_GAME_UPDATE.into());
-                }
             }
             game
         });
@@ -243,20 +166,12 @@ pub(super) fn template_document_with_registry(
                 entry.owner
             ));
         }
-        // A template supplies Project sources. Inherited Engine sources stay in
-        // the destination, so every returned ID must pass the ownership check.
-        let mut input = document.clone();
-        input.custom_sources.clear();
-        let content = (entry.populate)(input);
-        for (id, source) in content.custom_sources {
-            if document.custom_sources.contains_key(&id)
-                && !distribution.can_edit_custom_source(&id, current, &composition.modules)
-            {
-                return Err(format!(
-                    "Project source '{id}' conflicts with an Engine-owned source"
-                ));
-            }
-            document.custom_sources.insert(id, source);
+        let content = (entry.populate)(document.clone());
+        if content.root != document.root
+            || content.engine != document.engine
+            || content.shader_sources != document.shader_sources
+        {
+            return Err("Project template changed Engine-owned data".into());
         }
         document.game = content.game;
         document.name = entry.label.into();
@@ -269,10 +184,7 @@ pub(super) fn template_document_with_registry(
     document.properties.detached_components.clear();
     if distribution.can_author_engine() {
         crate::engine_profiles::attach(&mut document, &composition, &profile)?;
-    } else if let Some(game) = &document.game {
-        for id in crate::game_host::script_ids(game, &composition.modules) {
-            document.custom_sources.insert(id, EMPTY_GAME_UPDATE.into());
-        }
+    } else if document.game.is_some() {
         profile.validate_with_sdk(
             &document,
             &composition,
@@ -1374,10 +1286,10 @@ mod tests {
     fn distribution(
         document: &GraphDocument,
         profile: DistributionProfile,
-    ) -> (module_engine_script::TestArtifactGuard, Distribution) {
+    ) -> (module_engine_jobs::TestArtifactGuard, Distribution) {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.work/test-temp");
         let sources =
-            module_engine_script::TestArtifactGuard::new(&base, "workspace-full-source").unwrap();
+            module_engine_jobs::TestArtifactGuard::new(&base, "workspace-full-source").unwrap();
         distribution::copy_native_fixture(sources.path());
         distribution::write_full_manifest(sources.path(), document).unwrap();
         let capability = distribution::detect(
@@ -1498,7 +1410,7 @@ mod tests {
     fn garden_sources(
         checkout: &Path,
         current: &GraphDocument,
-    ) -> (module_engine_script::TestArtifactGuard, Distribution) {
+    ) -> (module_engine_jobs::TestArtifactGuard, Distribution) {
         let (engine, full) = distribution(current, DistributionProfile::Full);
         let template_source = checkout.join("examples/crate-garden");
         let files = collect_resources(current, &template_source, engine.path()).unwrap();
@@ -1547,10 +1459,8 @@ mod tests {
                 HostOptions {
                     asset_root: root.into(),
                     backend_root: Some(backend.into()),
-                    compile_root: None,
                     render: RenderMode::Headless { world_node },
                     services: HostServiceRegistry::headless_saves_at(profile.to_owned()).unwrap(),
-                    script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                     services_enabled: true,
                 },
                 None,
@@ -1569,7 +1479,7 @@ mod tests {
             .join("../..")
             .canonicalize()
             .unwrap();
-        let case = module_engine_script::TestArtifactGuard::new(
+        let case = module_engine_jobs::TestArtifactGuard::new(
             &checkout.join("work/g1-20261026/editor-tests"),
             "garden-independent",
         )
@@ -1707,7 +1617,7 @@ mod tests {
             .join("../..")
             .canonicalize()
             .unwrap();
-        let case = module_engine_script::TestArtifactGuard::new(
+        let case = module_engine_jobs::TestArtifactGuard::new(
             &checkout.join("work/g1-20261026/editor-tests"),
             "g1-new-json",
         )
@@ -2147,7 +2057,7 @@ mod tests {
             serde_json::json!({"unchanged":[1,2,3]}),
         );
         document
-            .custom_sources
+            .shader_sources
             .insert("unused-text".into(), "// preserve even unattached\n".into());
         fs::write(
             source.join("project.json"),
@@ -2516,7 +2426,7 @@ mod tests {
             "mesh.path".into(),
             "// opaque shader ID; this is not an asset path\n".into(),
         );
-        current.custom_sources.insert(
+        current.shader_sources.insert(
             "base_color_texture".into(),
             "// opaque Rust ID; this is not an asset path\n".into(),
         );
@@ -2762,13 +2672,9 @@ mod tests {
         cleanup(&root);
     }
     #[test]
-    fn template_cannot_claim_an_identical_engine_owned_source() {
+    fn template_cannot_replace_engine_owned_data() {
         use module_engine_game_ui::authoring::{AuthoringRegistry, ProjectTemplateContribution};
-        const ENGINE_SOURCE: &str = "fn value(_ctx: &ScriptContext) -> f64 { 7.0 }";
-        let mut current = document();
-        current
-            .custom_sources
-            .insert("engine-source".into(), ENGINE_SOURCE.into());
+        let current = document();
         let (_sources, team) = distribution(&current, DistributionProfile::Team);
         let original = current.clone();
         let reference = module_engine_editor_composition::authoring()
@@ -2779,9 +2685,7 @@ mod tests {
             .register_template(ProjectTemplateContribution {
                 id: "conflict",
                 populate: |mut document| {
-                    document
-                        .custom_sources
-                        .insert("engine-source".into(), ENGINE_SOURCE.into());
+                    document.root.nodes[0].params = serde_json::json!({"unapproved":true});
                     document
                 },
                 ..*reference
@@ -2795,10 +2699,7 @@ mod tests {
             &registry,
         )
         .unwrap_err();
-        assert!(
-            error.contains("conflicts with an Engine-owned source"),
-            "{error}"
-        );
+        assert!(error.contains("Engine-owned data"), "{error}");
         assert_eq!(current, original);
     }
 
@@ -2857,15 +2758,11 @@ mod tests {
     }
 
     #[test]
-    fn templates_keep_engine_and_custom_ids_and_team_baseline_on_new_project() {
+    fn templates_keep_native_engine_and_team_baseline_on_new_project() {
         let root = fixture();
         let source = root.join("source");
         fs::create_dir_all(&source).unwrap();
-        let mut current = document();
-        current.custom_sources.insert(
-            "engine-source".into(),
-            "fn value(_ctx: &ScriptContext) -> f64 { 7.0 }".into(),
-        );
+        let current = document();
         let (full_sources, full) = distribution(&current, DistributionProfile::Full);
         // Two Arenas reads its real template resources from the installed package.
         // Keep this content fixture local: other tests deliberately replace assets.
@@ -2902,15 +2799,6 @@ mod tests {
                 new.game.as_ref().unwrap().execution,
                 current.game.as_ref().unwrap().execution
             );
-            assert_eq!(
-                new.custom_sources.keys().collect::<Vec<_>>(),
-                current.custom_sources.keys().collect::<Vec<_>>()
-            );
-            assert_eq!(
-                new.custom_sources["engine-source"],
-                current.custom_sources["engine-source"]
-            );
-            assert_eq!(new.custom_sources["game-controller"], EMPTY_GAME_UPDATE);
             team.validate_document(&new).unwrap();
         }
         let saved = new_project(
@@ -2996,179 +2884,6 @@ mod tests {
     }
 
     #[test]
-    fn new_empty_resets_connected_root_project_logic_and_preserves_team_lock_and_engine_sources() {
-        let mut current = document();
-        current.root.nodes.push(module_engine_core::make_node(
-            "root-project-controller",
-            "custom.rust.update",
-            "Project update",
-            [0., 0.],
-            serde_json::json!({"source_id":"root-project-controller"}),
-        ));
-        current.root.edges.push(module_engine_core::make_edge(
-            "root-project-controller",
-            "world",
-            "world",
-            "commands",
-        ));
-        let project_text = "fn update(ctx: &mut ScriptContext) { ctx.set_color(1, [9,8,7,255]); }";
-        current
-            .custom_sources
-            .insert("root-project-controller".into(), project_text.into());
-        current.custom_sources.insert(
-            "protected-unused-engine-source".into(),
-            "// Engine-owned authoring source, retained even without a connected node".into(),
-        );
-        let profile = module_engine_project::EngineProfile::from_document(&current)
-            .unwrap()
-            .identity;
-        for kind in [DistributionProfile::Full, DistributionProfile::Team] {
-            let (_capability_sources, capability) = distribution(&current, kind);
-            assert!(capability.can_edit_custom_source(
-                "root-project-controller",
-                &current,
-                &crate::host::registry().unwrap()
-            ));
-            assert!(!capability.can_edit_custom_source(
-                "protected-unused-engine-source",
-                &current,
-                &crate::host::registry().unwrap()
-            ));
-            let fresh = template_document(&current, ProjectTemplate::Empty, &capability).unwrap();
-            assert_eq!(fresh.root, current.root);
-            assert_eq!(
-                fresh.custom_sources["root-project-controller"],
-                "fn update(_ctx: &mut ScriptContext) {}\n"
-            );
-            assert_ne!(
-                fresh.custom_sources["root-project-controller"],
-                project_text
-            );
-            assert_eq!(
-                module_engine_project::EngineProfile::from_document(&fresh)
-                    .unwrap()
-                    .identity,
-                profile
-            );
-            if kind == DistributionProfile::Team {
-                assert_eq!(fresh.module_versions, current.module_versions);
-                assert_eq!(fresh.engine_lock, current.engine_lock);
-                assert_eq!(
-                    fresh.custom_sources.keys().collect::<Vec<_>>(),
-                    current.custom_sources.keys().collect::<Vec<_>>()
-                );
-                assert_eq!(
-                    fresh.custom_sources["protected-unused-engine-source"],
-                    current.custom_sources["protected-unused-engine-source"]
-                );
-                assert_eq!(
-                    fresh.game.as_ref().unwrap().execution,
-                    current.game.as_ref().unwrap().execution
-                );
-                capability.validate_document(&fresh).unwrap();
-            } else {
-                assert!(fresh.game.as_ref().unwrap().execution.stages.is_empty());
-                assert!(!fresh.custom_sources.contains_key("game-controller"));
-            }
-        }
-        assert_eq!(
-            current.custom_sources["root-project-controller"],
-            project_text
-        );
-    }
-
-    #[test]
-    fn two_arenas_can_replace_project_controller_referenced_by_root_but_rejects_engine_owned_id() {
-        let mut shared = document();
-        shared.root.nodes.push(module_engine_core::make_node(
-            "root-project-controller",
-            "custom.rust.update",
-            "Project update",
-            [0., 0.],
-            serde_json::json!({"source_id":"game-controller"}),
-        ));
-        shared.root.edges.push(module_engine_core::make_edge(
-            "root-project-controller",
-            "world",
-            "world",
-            "commands",
-        ));
-        shared.custom_sources.insert(
-            "game-controller".into(),
-            "fn update(ctx: &mut ScriptContext) { ctx.set_color(1,[9,8,7,255]); }".into(),
-        );
-        let (_full_sources, full) = distribution(&shared, DistributionProfile::Full);
-        assert!(full.can_edit_custom_source(
-            "game-controller",
-            &shared,
-            &crate::host::registry().unwrap()
-        ));
-        let fresh = template_document(&shared, ProjectTemplate::TwoArenas, &full).unwrap();
-        assert_eq!(fresh.root, shared.root);
-        assert!(fresh.custom_sources["game-controller"].contains("game.counter.v1"));
-        assert_ne!(
-            fresh.custom_sources["game-controller"],
-            shared.custom_sources["game-controller"]
-        );
-
-        let mut protected = document();
-        protected
-            .game
-            .as_mut()
-            .unwrap()
-            .execution
-            .stages
-            .retain(|stage| {
-                stage
-                    .nodes
-                    .iter()
-                    .all(|node| node.module != "custom.rust.update")
-            });
-        protected.root.nodes.push(module_engine_core::make_node(
-            "engine-speed",
-            "custom.rust",
-            "Engine speed",
-            [0., 0.],
-            serde_json::json!({"source_id":"game-controller"}),
-        ));
-        protected.root.edges.push(module_engine_core::make_edge(
-            "engine-speed",
-            "value",
-            "world",
-            "speed",
-        ));
-        protected.custom_sources.insert(
-            "game-controller".into(),
-            "fn speed(_time:f64,base:f64)->f64 { base }".into(),
-        );
-        let composition =
-            crate::host::composition_at(&module_engine_vulkan::resource_root()).unwrap();
-        let identity = module_engine_project::EngineProfile::from_document(&protected)
-            .unwrap()
-            .identity;
-        composition
-            .capture_lock(
-                &protected,
-                identity,
-                Some(module_engine_core::SdkIdentity::current()),
-            )
-            .unwrap()
-            .apply_to(&mut protected);
-        let (_full_sources, full) = distribution(&protected, DistributionProfile::Full);
-        assert!(!full.can_edit_custom_source(
-            "game-controller",
-            &protected,
-            &crate::host::registry().unwrap()
-        ));
-        let before = protected.clone();
-        assert!(
-            template_document(&protected, ProjectTemplate::TwoArenas, &full)
-                .unwrap_err()
-                .contains("Engine-owned source")
-        );
-        assert_eq!(protected, before);
-    }
-    #[test]
     fn save_as_full_and_team_preserve_ids_and_physical_resources_from_archived_values() {
         let root = fixture();
         let source = root.join("source");
@@ -3253,7 +2968,7 @@ mod tests {
 
     #[test]
     fn team_puzzle_new_empty_rejects_before_publication_and_preserves_existing_project() {
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.work/test-temp"),
             "team-puzzle-new-empty",
         )

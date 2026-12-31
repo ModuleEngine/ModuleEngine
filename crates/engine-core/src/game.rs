@@ -690,7 +690,7 @@ impl GameSession {
     pub fn world_kind(&self) -> WorldKind {
         self.kind
     }
-    /// Useful for host Custom packets: components remain with stable object IDs.
+    /// Native host snapshots retain components under stable object IDs.
     pub fn apply_commands(&mut self, commands: &[WorldCommand]) -> Result<(), String> {
         self.bootstrap_open = false;
         let original = self.state.checkpoint_tick(true);
@@ -1511,7 +1511,6 @@ mod tests {
                 initial_camera: |_| crate::Camera::default(),
                 follow_target: |_| None,
                 decorate_snapshot: |_, _| {},
-                script_input: |input| serde_json::to_value(input).unwrap(),
                 validate_event: |_| Ok(()),
                 validate_state: |state| {
                     if state.world.entities_snapshot().len() == 2 {
@@ -2001,7 +2000,6 @@ mod tests {
                 initial_camera: |_| crate::Camera::default(),
                 follow_target: |_| None,
                 decorate_snapshot: |_, _| {},
-                script_input: |_| Value::Null,
                 validate_event: |_| Ok(()),
                 validate_state: |state| {
                     if state.module_data.contains_key("rejected") {

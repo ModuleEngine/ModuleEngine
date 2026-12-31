@@ -4,7 +4,7 @@ use module_engine_core::{
     CompositionContext, GraphDocument, ModuleRegistry, ModuleRole, Node, WorldKind, demo_document,
 };
 use module_engine_vulkan::{PassRole, RenderPath};
-#[cfg(any(test, feature = "verification"))]
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 pub fn registry() -> Result<ModuleRegistry, String> {
@@ -273,7 +273,7 @@ pub(crate) fn ensure_authoring_configuration_with_registry(
     }
 }
 
-#[cfg(any(test, feature = "verification"))]
+#[cfg(test)]
 pub fn settings_demo_document(kind: WorldKind) -> GraphDocument {
     let mut document = gpu_document(kind, RenderPath::Deferred);
     ensure_authoring_configuration(&mut document);
@@ -289,38 +289,6 @@ pub fn settings_demo_document(kind: WorldKind) -> GraphDocument {
             "game.motion".into(),
             BTreeMap::from([("game.motion.speed".into(), serde_json::json!(1.0))]),
         );
-    let source = r#"fn update(ctx: &mut ScriptContext) {
-    // These fields are supplied only while this object has the active component.
-    if let Some(speed) = ctx.component_property(1, "game.motion", "game.motion.speed")
-        .and_then(|value| value.as_f64()) {
-        let x = 0.35 + (ctx.time * speed).sin() as f32;
-        ctx.set_position(1, [x, 0.25, 0.0]);
-        ctx.set_color(1, [245, 75, 125, 255]);
-    }
-}
-"#;
-    document
-        .custom_sources
-        .insert("controller".into(), source.into());
-    document.root.nodes.push(module_engine_core::make_node(
-        "controller",
-        "custom.rust.update",
-        "Game motion logic",
-        [620., 540.],
-        serde_json::json!({"source_id":"controller"}),
-    ));
-    document.root.edges.push(module_engine_core::make_edge(
-        "controller",
-        "world",
-        "world",
-        "commands",
-    ));
-    document.root.edges.push(module_engine_core::make_edge(
-        "controller",
-        "render",
-        "renderer",
-        "commands",
-    ));
     crate::engine_profiles::finish_template(
         &mut document,
         crate::engine_profiles::ProfileKind::Neutral,

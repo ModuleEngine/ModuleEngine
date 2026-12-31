@@ -21,15 +21,15 @@ use module_engine_core::*;
 use module_engine_host_services::{
     HostServiceContext, HostServiceRegistry, HostServices, PREFERENCES_STORAGE_SLOT,
 };
-use module_engine_script::{
-    CompiledProgramStore, CompiledScript, JobLease, ScriptInput, ScriptRuntimeRegistry, ScriptTick,
-};
+use module_engine_jobs::JobLease;
 use player_settings::PlayerSettingsState;
 use retained_presentation::RetainedPresentation;
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::path::Path;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -50,10 +50,8 @@ pub enum RenderMode {
 pub struct HostOptions {
     pub asset_root: PathBuf,
     pub backend_root: Option<PathBuf>,
-    pub compile_root: Option<PathBuf>,
     pub render: RenderMode,
     pub services: HostServiceRegistry,
-    pub script_runtimes: ScriptRuntimeRegistry,
     pub services_enabled: bool,
 }
 
@@ -80,6 +78,7 @@ fn validate_host_contracts(
     document: &GraphDocument,
     render: &RenderMode,
 ) -> Result<(), String> {
+    validate_native_only_document(document)?;
     let sdk = SdkIdentity::current();
     let bound_world = if document.engine_profile.is_some() {
         let profile = module_engine_project::EngineProfile::from_document(document)?;
@@ -125,7 +124,6 @@ fn validate_host_contracts(
     }
     Ok(())
 }
-pub type ScriptSlot = Arc<Mutex<CompiledScript>>;
 struct RenderPreparation {
     document: GraphDocument,
     receiver: mpsc::Receiver<Result<Box<dyn FrameRenderer>, String>>,
@@ -148,7 +146,7 @@ impl Drop for RenderPreparation {
 }
 
 fn retire_in_background(value: impl Send + 'static) {
-    let _ = module_engine_script::spawn_job(move |_| drop(value));
+    let _ = module_engine_jobs::spawn_job(move |_| drop(value));
 }
 
 fn check_preparation_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
@@ -403,375 +401,6 @@ fn build_session(
         }
     }
 }
-fn script_asset_paths(
-    manifest: &Value,
-    inputs: Option<&ScriptWorldInputs>,
-) -> Result<BTreeMap<String, String>, String> {
-    let Some(ids) = inputs.and_then(|inputs| inputs.resources.as_ref()) else {
-        return Ok(module_engine_project::AssetManifest::from_value(manifest)?.asset_paths());
-    };
-    let mut paths = BTreeMap::new();
-    for id in ids {
-        let entry = manifest
-            .get("assets")
-            .and_then(|assets| assets.get(id))
-            .ok_or_else(|| format!("Custom resource '{id}' is missing from asset_manifest"))?;
-        let entry: module_engine_project::AssetEntry = serde_json::from_value(entry.clone())
-            .map_err(|error| format!("Custom resource '{id}': {error}"))?;
-        paths.insert(id.clone(), entry.path);
-    }
-    Ok(paths)
-}
-
-// The public registry can be backed by a caller's mutable document. The host
-// publishes immutable generations to the same systems without a second deep copy.
-struct RustSystem<D> {
-    slot: ScriptSlot,
-    document: Arc<Mutex<D>>,
-    root: PathBuf,
-    modules: ModuleRegistry,
-    overrides: Arc<Mutex<RenderOverrides>>,
-    settings: Arc<Mutex<PlayerSettingsState>>,
-    instance: String,
-    pending: Option<ScriptTick>,
-    checkpoint: Option<(Value, RenderOverrides, PlayerSettingsState)>,
-    input_contributions: Vec<GameContribution>,
-    components: ComponentRegistry,
-    active_components: BTreeSet<String>,
-}
-impl<D: std::borrow::Borrow<GraphDocument> + Send + 'static> ExecutableSystem for RustSystem<D> {
-    fn accesses_module_data(&self) -> bool {
-        // Custom receives ECS data, input, events and its own script state.
-        false
-    }
-
-    fn initialize(
-        &mut self,
-        _ctx: &mut SystemContext<'_>,
-        state: &mut Value,
-    ) -> Result<(), String> {
-        let mut script = self.slot.lock().map_err(|_| "Custom slot poisoned")?;
-        let guard = self
-            .document
-            .lock()
-            .map_err(|_| "Game configuration poisoned")?;
-        let document = D::borrow(&guard);
-        let paths = script_asset_paths(&document.asset_manifest, script.world_inputs())?;
-        CompiledScript::validate_asset_paths(&paths)
-            .map_err(|error| format!("Custom '{}': {error}", self.instance))?;
-        drop(guard);
-        if script.asset_root() != self.root {
-            *script = script
-                .clone()
-                .with_asset_root(&self.root)
-                .map_err(|e| e.to_string())?;
-        }
-        script.reset_state().map_err(|e| e.to_string())?;
-        *state = script.state_declaration().initial.clone();
-        Ok(())
-    }
-    fn resume_after_stop(
-        &mut self,
-        _ctx: &mut SystemContext<'_>,
-        _state: &Value,
-    ) -> Result<(), String> {
-        // The default stop leaves the slot alive. Its current committed state
-        // can include a migration newer than the executor's last mirror.
-        Ok(())
-    }
-    fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
-        self.pending = None;
-        self.checkpoint = None;
-        let guard = self
-            .document
-            .lock()
-            .map_err(|_| "Game configuration poisoned")?;
-        let document = D::borrow(&guard);
-        let script_input = document
-            .game
-            .as_ref()
-            .and_then(|game| {
-                self.input_contributions
-                    .iter()
-                    .find(|contribution| contribution.is_active(&game.execution))
-            })
-            .map_or(
-                generic_script_input as fn(&GameInput) -> Value,
-                |contribution| contribution.script_input,
-            );
-        let settings = self
-            .settings
-            .lock()
-            .map_err(|_| "Player settings poisoned")?
-            .snapshot(
-                document,
-                ctx.game.time,
-                &*self
-                    .overrides
-                    .lock()
-                    .map_err(|_| "Render controls poisoned")?,
-            )?;
-        let script = self
-            .slot
-            .lock()
-            .map_err(|_| "Custom script slot poisoned")?;
-        let mut input = self.components.script_context_with_world_inputs(
-            ctx.game.time,
-            ctx.dt as f64,
-            &ctx.game.world,
-            &self.active_components,
-            script.world_inputs(),
-        );
-        input.asset_paths = script_asset_paths(&document.asset_manifest, script.world_inputs())?;
-        input.input = script_input(ctx.input);
-        input.ui_actions = script_ui_actions(ctx.input, &self.instance);
-        input.settings = settings;
-        input.events = ctx
-            .events
-            .iter()
-            .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
-            .collect();
-        input.parameters = module_engine_core::resolved_parameters(document);
-        let timeout = Duration::from_millis(150);
-        let tick = if ctx.physics_queries_available() {
-            script.tick_with_physics_queries(&input, timeout, |query| ctx.query_physics(query))
-        } else {
-            script.tick(&input, timeout)
-        }
-        .map_err(|e| e.to_string())?;
-        self.pending = Some(tick.clone());
-        validate_project_controls(document, &tick.commands)?;
-        let (world, render) = {
-            let mut world = vec![];
-            let mut render = vec![];
-            for c in &tick.commands {
-                match c {
-                    ControlCommand::World(c) => world.push(c.clone()),
-                    ControlCommand::Render(c) => render.push(c.clone()),
-                }
-            }
-            (world, render)
-        };
-        // Both targets validate before publishing the candidate script state.
-        let time = ctx.game.time;
-        let world_commands = ctx.game.world.prepare_commands(&world)?;
-        let mut overrides = self
-            .overrides
-            .lock()
-            .map_err(|_| "Render control slot poisoned")?;
-        let mut candidate = overrides.clone();
-        candidate.apply_commands(&render)?;
-        let mut settings = self
-            .settings
-            .lock()
-            .map_err(|_| "Player settings poisoned")?;
-        let old_settings = settings.clone();
-        validate_script_ui(&tick.script_ui)?;
-        let requested = old_settings.stage_request(
-            document,
-            time,
-            &candidate,
-            &tick.setting_requests,
-            |effective| {
-                let route = self.modules.render_route(document)?;
-                self.modules
-                    .validate_renderer_controls(route.renderer, document, effective)
-                    .map_err(String::from)
-            },
-        );
-        let (mut candidate_settings, preference_event) = match requested {
-            Ok(candidate) => candidate,
-            Err(error) => {
-                // A stale/unavailable UI choice is recoverable, unlike malformed
-                // world/render packets. Publish only its refusal after this tick commits.
-                let checkpoint = script.state().map_err(|e| e.to_string())?;
-                script.reject_tick(&tick).map_err(|e| e.to_string())?;
-                settings.reject(&tick.setting_requests, &error);
-                self.checkpoint = Some((checkpoint, overrides.clone(), old_settings));
-                self.pending = None;
-                return Ok(());
-            }
-        };
-        candidate_settings
-            .menus
-            .insert(self.instance.clone(), tick.script_ui.clone());
-        if !render.is_empty() {
-            validate_candidate_controls(&self.modules, document, &candidate, time)?;
-        }
-        let checkpoint = script.state().map_err(|e| e.to_string())?;
-        let events = tick
-            .events
-            .iter()
-            .map(|v| {
-                serde_json::from_value::<GameEvent>(v.clone())
-                    .map_err(|e| format!("Invalid emitted GameEvent: {e}"))
-            })
-            .collect::<Result<Vec<_>, _>>();
-        let mut events = events?;
-        if events
-            .iter()
-            .any(|event| event.name == PLAYER_SETTINGS_WRITE_EVENT)
-        {
-            return Err("Custom cannot emit the reserved player settings persistence event".into());
-        }
-        events.extend(preference_event);
-        self.checkpoint = Some((checkpoint, overrides.clone(), old_settings));
-        world_commands.apply();
-        *overrides = candidate;
-        *settings = candidate_settings;
-        *state = tick.state.clone();
-        ctx.events.extend(events);
-        self.pending = Some(tick);
-        Ok(())
-    }
-    fn validate_tick(&mut self) -> Result<(), String> {
-        if let Some(tick) = &self.pending {
-            self.slot
-                .lock()
-                .map_err(|_| "Custom slot poisoned")?
-                .validate_tick(tick)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-    fn commit_tick(&mut self) -> Result<(), String> {
-        if let Some(tick) = &self.pending {
-            self.slot
-                .lock()
-                .map_err(|_| "Custom slot poisoned")?
-                .commit_tick(tick)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-    fn rollback_tick(&mut self) -> Result<(), String> {
-        if let Some((state, overrides, settings)) = self.checkpoint.take() {
-            self.slot
-                .lock()
-                .map_err(|_| "Custom slot poisoned")?
-                .migrate_state(state)
-                .map_err(|e| e.to_string())?;
-            *self.overrides.lock().map_err(|_| "Render slot poisoned")? = overrides;
-            *self
-                .settings
-                .lock()
-                .map_err(|_| "Player settings poisoned")? = settings;
-        } else if let Some(tick) = &self.pending {
-            self.slot
-                .lock()
-                .map_err(|_| "Custom slot poisoned")?
-                .reject_tick(tick)
-                .map_err(|e| e.to_string())?;
-        }
-        self.pending = None;
-        Ok(())
-    }
-}
-
-pub fn script_ids(game: &GameProject, modules: &ModuleRegistry) -> Vec<String> {
-    game.execution
-        .stages
-        .iter()
-        .flat_map(|s| &s.nodes)
-        .filter(|node| modules.script_mode(&node.module) == Some(ScriptMode::Update))
-        .filter_map(|n| {
-            n.params
-                .get("source_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .collect()
-}
-
-pub fn bind_game_registry(
-    document: Arc<Mutex<GraphDocument>>,
-    root: &Path,
-    composition: &CompositionContext,
-    slots: &BTreeMap<String, ScriptSlot>,
-    overrides: Arc<Mutex<RenderOverrides>>,
-) -> Result<SystemRegistry, String> {
-    let activity = {
-        let document = document.lock().map_err(|_| "Game configuration poisoned")?;
-        composition.activity(&document)?
-    };
-    bind_game_registry_with_settings(
-        document,
-        root,
-        composition,
-        slots,
-        overrides,
-        Arc::default(),
-        &activity.components,
-    )
-}
-fn bind_game_registry_with_settings<D: std::borrow::Borrow<GraphDocument> + Send + 'static>(
-    document: Arc<Mutex<D>>,
-    root: &Path,
-    composition: &CompositionContext,
-    slots: &BTreeMap<String, ScriptSlot>,
-    overrides: Arc<Mutex<RenderOverrides>>,
-    settings: Arc<Mutex<PlayerSettingsState>>,
-    active_components: &BTreeSet<String>,
-) -> Result<SystemRegistry, String> {
-    let mut registry = composition.systems.clone();
-    let installed: Vec<_> = registry
-        .descriptors()
-        .filter(|descriptor| {
-            composition.modules.script_mode(&descriptor.id) == Some(ScriptMode::Update)
-        })
-        .map(|descriptor| descriptor.id.clone())
-        .collect();
-    if installed.is_empty() {
-        if !slots.is_empty() {
-            return Err("Compiled Custom slots require an installed Custom contract".into());
-        }
-        return Ok(registry);
-    }
-    let modules = composition.modules.clone();
-    let input_contributions = registry.game_contributions().cloned().collect::<Vec<_>>();
-    let components = registry.components().clone();
-    let active_components = active_components.clone();
-    let slots = slots.clone();
-    let root = root.to_path_buf();
-
-    let factory = move |params: &Value| -> Result<Box<dyn ExecutableSystem>, String> {
-        let id = params
-            .get("source_id")
-            .and_then(Value::as_str)
-            .ok_or("Rust system needs params.source_id")?;
-        let instance = params
-            .get("__instance_id")
-            .and_then(Value::as_str)
-            .unwrap_or(id);
-        let slot = slots
-            .get(instance)
-            .ok_or_else(|| format!("No compiled Rust system '{id}' / '{instance}'"))?
-            .clone();
-        Ok(Box::new(RustSystem {
-            slot,
-            document: document.clone(),
-            root: root.clone(),
-            modules: modules.clone(),
-            overrides: overrides.clone(),
-            settings: settings.clone(),
-            instance: instance.into(),
-            pending: None,
-            checkpoint: None,
-            input_contributions: input_contributions.clone(),
-            components: components.clone(),
-            active_components: active_components.clone(),
-        }))
-    };
-    for id in installed {
-        registry.bind_factory(&id, factory.clone())?;
-    }
-    Ok(registry)
-}
-
-fn generic_script_input(input: &GameInput) -> Value {
-    serde_json::to_value(input).expect("Portable input contains JSON values")
-}
-
 /// Why a successful presentation was eligible; this never represents a fake tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum PresentationOrigin {
@@ -917,7 +546,7 @@ struct AuthoredPresentationRequest {
     camera: Camera,
     scene: AuthoredSceneKey,
     controls: RenderOverrides,
-    settings: ScriptSettingsSnapshot,
+    settings: PlayerSettingsSnapshot,
 }
 
 #[derive(Clone, PartialEq)]
@@ -973,16 +602,15 @@ pub(crate) struct PendingPresentationIdentity {
 }
 
 enum CompletedPresentation {
-    Authored(u64, Frame, Camera, u64, ScriptSettingsSnapshot),
+    Authored(u64, Frame, Camera, u64, PlayerSettingsSnapshot),
     Interpolated(RenderedPresentation),
 }
 
 pub struct GameHost {
+    instance_id: u64,
     pub session: GameSession,
     pub content: ContentLibrary,
     pub camera: Camera,
-    pub slots: BTreeMap<String, ScriptSlot>,
-    pub script_sources: BTreeMap<String, String>,
     pub last_step_ms: f64,
     pub last_render_ms: f64,
     frame_profiling: bool,
@@ -1023,8 +651,8 @@ pub struct GameHost {
     authored_presentation_waiters: VecDeque<u64>,
     last_presented_camera: Option<Camera>,
     last_presented_revision: Option<u64>,
-    last_presented_settings: ScriptSettingsSnapshot,
-    ready_authored_presentations: BTreeMap<u64, (Frame, Camera, u64, ScriptSettingsSnapshot)>,
+    last_presented_settings: PlayerSettingsSnapshot,
+    ready_authored_presentations: BTreeMap<u64, (Frame, Camera, u64, PlayerSettingsSnapshot)>,
 }
 fn next_presentation_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1033,6 +661,11 @@ fn next_presentation_revision() -> u64 {
 pub(crate) struct RestartProfile(BTreeMap<String, Value>);
 
 impl GameHost {
+    /// Identity of this native host allocation across refresh, sync and restart.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
     pub fn presentation_ids(&self) -> Vec<String> {
         self.contributions
             .iter()
@@ -1055,7 +688,7 @@ impl GameHost {
             |contribution| (contribution.diagnostics)(self.session.state()),
         )
     }
-    pub fn player_settings_snapshot(&self) -> Result<ScriptSettingsSnapshot, String> {
+    pub fn player_settings_snapshot(&self) -> Result<PlayerSettingsSnapshot, String> {
         let raw = self
             .overrides
             .lock()
@@ -1066,13 +699,150 @@ impl GameHost {
             .map_err(|_| "Player settings poisoned")?
             .snapshot(&self.document, self.session.state().time, &raw)
     }
-    pub fn script_ui_snapshot(&self) -> Result<ScriptUiSnapshot, String> {
-        self.script_ui_for(&self.player_settings_snapshot()?)
+    /// Apply native application choices transactionally. The renderer validates
+    /// the complete candidate before any choice or preference event is published.
+    pub fn request_player_settings(
+        &mut self,
+        requests: &[PlayerSettingRequest],
+    ) -> Result<(), String> {
+        if requests.is_empty() {
+            return Ok(());
+        }
+        let staged = self.stage_player_settings(requests)?;
+        self.publish_player_settings(staged)
     }
-    pub(crate) fn script_ui_for(
+
+    fn stage_player_settings(
         &self,
-        settings: &ScriptSettingsSnapshot,
-    ) -> Result<ScriptUiSnapshot, String> {
+        requests: &[PlayerSettingRequest],
+    ) -> Result<(PlayerSettingsState, Option<GameEvent>), String> {
+        let raw = self
+            .overrides
+            .lock()
+            .map_err(|_| "Render controls poisoned")?
+            .clone();
+        let mut settings = self
+            .player_settings
+            .lock()
+            .map_err(|_| "Player settings poisoned")?;
+        match settings.stage_request(
+            &self.document,
+            self.session.state().time,
+            &raw,
+            requests,
+            |controls| {
+                let route = self.composition.modules.render_route(&self.document)?;
+                self.composition
+                    .modules
+                    .validate_renderer_controls(route.renderer, &self.document, controls)
+                    .map_err(String::from)
+            },
+        ) {
+            Ok(staged) => Ok(staged),
+            Err(error) => {
+                settings.reject(requests, &error);
+                Err(error)
+            }
+        }
+    }
+
+    fn publish_player_settings(
+        &mut self,
+        (candidate, event): (PlayerSettingsState, Option<GameEvent>),
+    ) -> Result<(), String> {
+        *self
+            .player_settings
+            .lock()
+            .map_err(|_| "Player settings poisoned")? = candidate;
+        if let Some(event) = event {
+            if let Err(error) = self.preference_services.consume(&[event]) {
+                self.record_service_error("player preferences", error);
+            }
+            if let Ok(mut settings) = self.player_settings.lock() {
+                settings.observe_storage(
+                    self.preference_services
+                        .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
+                        .as_ref(),
+                    true,
+                );
+            }
+        }
+        self.presentation_revision = next_presentation_revision();
+        Ok(())
+    }
+
+    fn native_menu_requests(&self, input: &GameInput) -> Result<Vec<PlayerSettingRequest>, String> {
+        if self
+            .player_settings
+            .lock()
+            .map_err(|_| "Player settings poisoned")?
+            .menus
+            .is_empty()
+        {
+            return Ok(Vec::new());
+        }
+        let menus = self.player_ui_snapshot()?;
+        let mut requests = Vec::new();
+        for (instance, panels) in menus {
+            for panel in panels {
+                for item in panel.items {
+                    if let PlayerUiItem::Choice { id, setting, .. } = item {
+                        let key = player_ui_action_key(&instance, &id);
+                        if input.actions.contains(&key) {
+                            let option = input
+                                .action_values
+                                .get(&key)
+                                .and_then(Value::as_str)
+                                .ok_or("Native menu choice requires an option ID")?;
+                            if requests.len() == 128 {
+                                return Err("Player settings request batch exceeds 128".into());
+                            }
+                            requests.push(PlayerSettingRequest {
+                                setting,
+                                option: option.into(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(requests)
+    }
+
+    /// Install a validated native menu for an exact scheduled instance.
+    /// Invalid descriptions and unknown owners preserve the accepted menu.
+    pub fn set_player_menu(
+        &mut self,
+        instance: &str,
+        panels: Vec<PlayerUiPanel>,
+    ) -> Result<(), String> {
+        if !self
+            .session
+            .project()
+            .execution
+            .stages
+            .iter()
+            .flat_map(|stage| &stage.nodes)
+            .any(|node| node.id == instance)
+        {
+            return Err("Player menu owner is not a scheduled native system".into());
+        }
+        validate_player_ui(&panels)?;
+        let mut settings = self
+            .player_settings
+            .lock()
+            .map_err(|_| "Player settings poisoned")?;
+        settings.menus.insert(instance.into(), panels);
+        Ok(())
+    }
+
+    pub fn player_ui_snapshot(&self) -> Result<PlayerUiSnapshot, String> {
+        self.player_ui_for(&self.player_settings_snapshot()?)
+    }
+    pub(crate) fn player_ui_for(
+        &self,
+        settings: &PlayerSettingsSnapshot,
+    ) -> Result<PlayerUiSnapshot, String> {
         Ok(self
             .player_settings
             .lock()
@@ -1154,21 +924,38 @@ impl GameHost {
             .controls(&self.document, self.session.state().time, raw)
     }
     fn consume_session_events(&mut self) {
-        if let Err(error) = self.services.consume(self.session.events()) {
+        let reserved = self
+            .session
+            .events()
+            .iter()
+            .any(|event| event.name == PLAYER_SETTINGS_WRITE_EVENT);
+        let result = if reserved {
+            let events = self
+                .session
+                .events()
+                .iter()
+                .filter(|event| event.name != PLAYER_SETTINGS_WRITE_EVENT)
+                .cloned()
+                .collect::<Vec<_>>();
+            self.services.consume(&events)
+        } else {
+            self.services.consume(self.session.events())
+        };
+        if let Err(error) = result {
             self.record_service_error("step", error);
         }
-        if let Err(error) = self.preference_services.consume(self.session.events()) {
-            self.record_service_error("player preferences", error);
+        if reserved {
+            self.record_service_error(
+                "player preferences",
+                "Native gameplay cannot emit the reserved player settings persistence event".into(),
+            );
         }
         if let Ok(mut settings) = self.player_settings.lock() {
             settings.observe_storage(
                 self.preference_services
                     .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
                     .as_ref(),
-                self.session
-                    .events()
-                    .iter()
-                    .any(|event| event.name == PLAYER_SETTINGS_WRITE_EVENT),
+                false,
             );
         }
     }
@@ -1224,25 +1011,6 @@ impl GameHost {
         progress: Option<&BuildProgress>,
         cancelled: &AtomicBool,
     ) -> Result<Self, String> {
-        Self::build_cancellable_with_store(
-            document,
-            composition,
-            options,
-            progress,
-            cancelled,
-            None,
-        )
-    }
-    /// Reuse immutable compiled code while this host always creates fresh
-    /// instances, state and owned workers. The application owns store lifetime.
-    pub fn build_cancellable_with_store(
-        document: GraphDocument,
-        composition: CompositionContext,
-        options: HostOptions,
-        progress: Option<&BuildProgress>,
-        cancelled: &AtomicBool,
-        programs: Option<Arc<CompiledProgramStore>>,
-    ) -> Result<Self, String> {
         check_preparation_cancelled(cancelled)?;
         validate_host_contracts(&composition, &document, &options.render)?;
         let root = options
@@ -1258,11 +1026,10 @@ impl GameHost {
                 .map_err(|error| error.to_string())?,
             RenderMode::Headless { .. } => root.clone(),
         };
-        let compile_root = options.compile_root.as_deref();
         if let Some(progress) = progress {
             progress.stage("Validating modules and the game scene");
         }
-        let mut game = document
+        let game = document
             .game
             .clone()
             .ok_or("Project has no authored game")?;
@@ -1291,80 +1058,12 @@ impl GameHost {
         if matches!(options.render, RenderMode::Graph) {
             validate_render_settings(&composition.modules, &document)?;
         }
-        let mut sources = BTreeMap::new();
-        if let Some(progress) = progress {
-            progress.stage("Preparing Rust Custom");
-        }
-        let modules = &composition.modules;
-        for id in script_ids(&game, modules) {
-            check_preparation_cancelled(cancelled)?;
-            if sources.contains_key(&id) {
-                continue;
-            }
-            let runtime = options.script_runtimes.resolve()?;
-            let script = if let Some(compile_root) = compile_root {
-                let source = document
-                    .custom_sources
-                    .get(&id)
-                    .ok_or_else(|| format!("Missing game Custom '{id}'"))?;
-                runtime.prepare(ScriptInput::Authored {
-                    sdk: compile_root,
-                    source,
-                    programs: programs.as_ref(),
-                    cancelled,
-                })?
-            } else {
-                if id.is_empty()
-                    || !id
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                {
-                    return Err("Invalid precompiled script ID".into());
-                }
-                runtime.prepare(ScriptInput::Packaged {
-                    manifest: &root.join("scripts").join(&id).join("script.json"),
-                    asset_root: &root,
-                })?
-            };
-            let script = script.with_asset_root(&root).map_err(|e| e.to_string())?;
-            sources.insert(id, script);
-        }
-        let mut slots = BTreeMap::new();
-        let mut script_sources = BTreeMap::new();
-        for node in game
-            .execution
-            .stages
-            .iter_mut()
-            .flat_map(|s| &mut s.nodes)
-            .filter(|node| modules.script_mode(&node.module) == Some(ScriptMode::Update))
-        {
-            let id = node
-                .params
-                .get("source_id")
-                .and_then(Value::as_str)
-                .ok_or("Custom node has no source_id")?
-                .to_owned();
-            slots.insert(
-                node.id.clone(),
-                Arc::new(Mutex::new(sources[&id].fork_instance())),
-            );
-            script_sources.insert(node.id.clone(), id);
-            node.params["__instance_id"] = json!(node.id);
-        }
         let overrides = Arc::new(Mutex::new(RenderOverrides::default()));
         let player_settings = Arc::new(Mutex::new(PlayerSettingsState::default()));
         let document = Arc::new(document);
         let live_document = Arc::new(Mutex::new(Arc::clone(&document)));
         let activity = composition.activity(&document)?;
-        let registry = bind_game_registry_with_settings(
-            live_document.clone(),
-            &root,
-            &composition,
-            &slots,
-            overrides.clone(),
-            player_settings.clone(),
-            &activity.components,
-        )?;
+        let registry = composition.systems.clone();
         let asset_paths =
             module_engine_project::AssetManifest::from_value(&document.asset_manifest)?
                 .asset_paths();
@@ -1498,11 +1197,10 @@ impl GameHost {
             })?;
         session.seed_module_data(services.initial_module_data()?)?;
         Ok(Self {
+            instance_id: next_presentation_revision(),
             session,
             content,
             camera,
-            slots,
-            script_sources,
             last_step_ms: 0.,
             last_render_ms: 0.,
             frame_profiling: false,
@@ -1548,7 +1246,7 @@ impl GameHost {
         })
     }
     /// Replace only the authored preview, retaining GPU resources, decoded
-    /// content, compiled Custom slots and camera. This is deliberately separate
+    /// content, native systems and camera. This is deliberately separate
     /// from a Play update: the caller must stay outside its Play session and
     /// supply the selected preview scene in `game.entry_scene`.
     ///
@@ -1557,7 +1255,6 @@ impl GameHost {
     /// and document; loading a candidate may merely warm the content cache.
     pub fn refresh_author_preview(&mut self, document: &GraphDocument) -> Result<(), String> {
         validate_host_contracts(&self.composition, document, &self.options.render)?;
-        self.validate_script_asset_manifest(document)?;
         if self.simulation_started
             || self.session.state().tick != 0
             || self.session.state().time != 0.
@@ -1566,11 +1263,11 @@ impl GameHost {
         }
         if document.execution_eq_with_registry(&self.document, &self.composition.modules) {
             // Graph gestures update the saved/live source without reconstructing
-            // systems, decoding content or disturbing accepted Custom state.
+            // systems or decoding content.
             return self.sync_document(document);
         }
         let previous = self.document.game.as_ref().ok_or("No authored preview")?;
-        let mut game = document.game.clone().ok_or("No authored game project")?;
+        let game = document.game.clone().ok_or("No authored game project")?;
         if !document
             .root
             .execution_eq_with_registry(&self.document.root, &self.composition.modules)
@@ -1580,15 +1277,6 @@ impl GameHost {
             return Err(
                 "Engine or execution structure changed; rebuild the preview explicitly".into(),
             );
-        }
-        for id in self.script_sources.values() {
-            if self.document.custom_sources.contains_key(id)
-                && !document.custom_sources.contains_key(id)
-            {
-                return Err(format!(
-                    "Connected Custom source '{id}' was removed; rebuild explicitly"
-                ));
-            }
         }
         let composition = self.composition.clone();
         let errors = composition
@@ -1632,28 +1320,7 @@ impl GameHost {
         } else {
             None
         };
-        for node in game
-            .execution
-            .stages
-            .iter_mut()
-            .flat_map(|stage| &mut stage.nodes)
-            .filter(|node| {
-                composition.modules.script_mode(&node.module) == Some(ScriptMode::Update)
-            })
-        {
-            node.params["__instance_id"] = json!(node.id);
-        }
-        let registry = bind_game_registry_with_settings(
-            self.live_document.clone(),
-            &self.root,
-            &composition,
-            &self.slots,
-            self.overrides.clone(),
-            self.player_settings.clone(),
-            &activity.components,
-        )?;
-        // System construction does not initialize or execute Custom. Existing
-        // accepted code/state remain in the retained slots until explicit Play.
+        let registry = composition.systems.clone();
         let world = match &self.options.render {
             RenderMode::Graph => composition.modules.render_route(document)?.world,
             RenderMode::Headless { world_node } => {
@@ -1837,6 +1504,12 @@ impl GameHost {
             self.simulation_started = true;
             return Ok(0);
         }
+        let menu_requests = self.native_menu_requests(input)?;
+        let menu_settings = if menu_requests.is_empty() {
+            None
+        } else {
+            Some(self.stage_player_settings(&menu_requests)?)
+        };
         self.simulation_started = true;
         let started = Instant::now();
         let scopes = self.retained_scopes();
@@ -1865,6 +1538,11 @@ impl GameHost {
         }
         self.session.set_tick_profiling(self.frame_profiling);
         let result = self.session.step_budget(dt, input, max_ticks);
+        if self.session.state().tick > before_tick
+            && let Some(staged) = menu_settings
+        {
+            self.publish_player_settings(staged)?;
+        }
         if self.renderer.is_none() {
             self.overrides
                 .lock()
@@ -1916,7 +1594,7 @@ impl GameHost {
         Ok(ticks)
     }
     /// Restart the whole hosted game, including state held outside GameSession.
-    /// Retain compiled code, GPU resources and personal camera orbit.
+    /// Retain native execution, GPU resources and personal camera orbit.
     pub fn restart(&mut self) -> Result<(), String> {
         let profile = self.prepare_restart()?;
         self.restart_prepared(profile)
@@ -1940,26 +1618,13 @@ impl GameHost {
     }
 
     pub(crate) fn restart_prepared(&mut self, profile: RestartProfile) -> Result<(), String> {
-        let mut slots = self
-            .slots
-            .values()
-            .map(|slot| slot.lock().map_err(|_| "Custom slot poisoned".to_string()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let replacements = slots
-            .iter()
-            .map(|script| script.fork_instance())
-            .collect::<Vec<_>>();
         let mut controls = self
             .overrides
             .lock()
             .map_err(|_| "Render controls poisoned")?;
         self.session.restart_with_module_data(profile.0)?;
-        for (slot, replacement) in slots.iter_mut().zip(replacements) {
-            **slot = replacement;
-        }
         *controls = RenderOverrides::default();
         drop(controls);
-        drop(slots);
         if let Err(error) = self.services.reset() {
             self.record_service_error("restart", error);
         }
@@ -1975,8 +1640,7 @@ impl GameHost {
     }
     /// Snap future presentations after a discontinuity, retaining the last good
     /// published frame on failure. Native modules may emit PresentationReset in
-    /// a committed tick; Custom uses its existing emit_event("PresentationReset")
-    /// envelope. No velocity/distance heuristic guesses whether motion teleports.
+    /// a committed tick. No velocity/distance heuristic guesses whether motion teleports.
     pub fn reset_presentation_history(&mut self) {
         self.retained = RetainedPresentation::default();
         self.reset_presentation_frames();
@@ -2335,7 +1999,7 @@ impl GameHost {
     pub fn last_presented_revision(&self) -> Option<u64> {
         self.last_presented_revision
     }
-    pub fn last_presented_settings(&self) -> &ScriptSettingsSnapshot {
+    pub fn last_presented_settings(&self) -> &PlayerSettingsSnapshot {
         &self.last_presented_settings
     }
 
@@ -2522,7 +2186,7 @@ impl GameHost {
         width: usize,
         height: usize,
         completed: bool,
-    ) -> Result<Option<(Frame, Camera, u64, ScriptSettingsSnapshot)>, String> {
+    ) -> Result<Option<(Frame, Camera, u64, PlayerSettingsSnapshot)>, String> {
         if self.pending_presentation.is_some() && !completed {
             if !self.has_pending_authored_presentation_for(owner) {
                 self.authored_presentation_waiters.push_back(owner);
@@ -2943,74 +2607,6 @@ impl GameHost {
             input: InterpolatedInput::Snapshot(raw),
         }
     }
-    pub fn apply_candidate(
-        &mut self,
-        id: &str,
-        candidate: CompiledScript,
-        reset: bool,
-    ) -> Result<(), String> {
-        let mut replacements = vec![];
-        for (instance, source) in &self.script_sources {
-            if source == id {
-                let paths =
-                    script_asset_paths(&self.document.asset_manifest, candidate.world_inputs())?;
-                CompiledScript::validate_asset_paths(&paths)
-                    .map_err(|error| format!("Custom '{instance}': {error}"))?;
-                let slot = &self.slots[instance];
-                let active = slot.lock().map_err(|_| "Custom slot poisoned")?;
-                let replacement = candidate
-                    .fork_instance()
-                    .with_asset_root(&self.root)
-                    .map_err(|e| e.to_string())?;
-                if !reset {
-                    replacement
-                        .inherit_state_from(&active)
-                        .map_err(|e| e.to_string())?;
-                }
-                replacements.push((slot.clone(), replacement));
-            }
-        }
-        if replacements.is_empty() {
-            return Err("Custom is not connected to the game graph".into());
-        }
-        for (slot, replacement) in replacements {
-            *slot.lock().map_err(|_| "Custom slot poisoned")? = replacement;
-        }
-        self.reset_presentation_history();
-        Ok(())
-    }
-    pub fn apply_candidate_migrated(
-        &mut self,
-        id: &str,
-        candidate: &CompiledScript,
-        state: Value,
-    ) -> Result<(), String> {
-        let mut replacements = vec![];
-        for (instance, source) in &self.script_sources {
-            if source == id {
-                let paths =
-                    script_asset_paths(&self.document.asset_manifest, candidate.world_inputs())?;
-                CompiledScript::validate_asset_paths(&paths)
-                    .map_err(|error| format!("Custom '{instance}': {error}"))?;
-                let replacement = candidate
-                    .fork_instance()
-                    .with_asset_root(&self.root)
-                    .map_err(|e| e.to_string())?;
-                replacement
-                    .migrate_state(state.clone())
-                    .map_err(|e| e.to_string())?;
-                replacements.push((self.slots[instance].clone(), replacement));
-            }
-        }
-        if replacements.is_empty() {
-            return Err("Custom is not connected".into());
-        }
-        for (slot, replacement) in replacements {
-            *slot.lock().map_err(|_| "Custom slot poisoned")? = replacement;
-        }
-        self.reset_presentation_history();
-        Ok(())
-    }
     pub fn has_renderer(&self) -> bool {
         self.renderer.is_some()
     }
@@ -3062,7 +2658,6 @@ impl GameHost {
         if document == self.document.as_ref() {
             return Ok(());
         }
-        self.validate_script_asset_manifest(document)?;
         validate_host_contracts(&self.composition, document, &self.options.render)?;
         self.validate_session_compatibility(document)?;
         if !self.simulation_started
@@ -3174,7 +2769,6 @@ impl GameHost {
         }
     }
     pub fn sync_document_deferred(&mut self, document: &GraphDocument) -> Result<(), String> {
-        self.validate_script_asset_manifest(document)?;
         validate_host_contracts(&self.composition, document, &self.options.render)?;
         self.validate_session_compatibility(document)?;
         if !self.simulation_started
@@ -3235,7 +2829,7 @@ impl GameHost {
         let progress = BuildProgress::new("Game / Scene renderer");
         let worker_progress = progress.clone();
         let dependencies = RendererDependencyWatch::new(document, &modules);
-        let (receiver, job) = module_engine_script::spawn_job(move |cancelled| {
+        let (receiver, job) = module_engine_jobs::spawn_job(move |cancelled| {
             worker_progress
                 .stage("Preparing the selected renderer; current frame remains available");
             (|| {
@@ -3346,7 +2940,7 @@ impl GameHost {
     pub fn accepted_document(&self) -> &GraphDocument {
         &self.document
     }
-    /// A stable read-only generation shared with the host's script bindings.
+    /// A stable read-only generation shared with the native host readers.
     /// Retaining it across an edit keeps that version, never a mutable view.
     pub fn shared_document(&self) -> Arc<GraphDocument> {
         Arc::clone(&self.document)
@@ -3355,20 +2949,6 @@ impl GameHost {
     pub(crate) fn accepted_execution_eq(&self, document: &GraphDocument) -> bool {
         self.document
             .execution_eq_with_registry(document, &self.composition.modules)
-    }
-    fn validate_script_asset_manifest(&self, document: &GraphDocument) -> Result<(), String> {
-        if document.asset_manifest == self.document.asset_manifest {
-            return Ok(());
-        }
-        // Only installed scheduled instances consume this table. An unused
-        // Custom declaration must not impose a requirement on project edits.
-        for (instance, slot) in &self.slots {
-            let active = slot.lock().map_err(|_| "Custom slot poisoned")?;
-            let paths = script_asset_paths(&document.asset_manifest, active.world_inputs())?;
-            CompiledScript::validate_asset_paths(&paths)
-                .map_err(|error| format!("Custom '{instance}': {error}"))?;
-        }
-        Ok(())
     }
     fn accept_render_document(
         &mut self,
@@ -3388,7 +2968,6 @@ impl GameHost {
         document: &GraphDocument,
         controls: Option<RenderOverrides>,
     ) -> Result<(), String> {
-        self.validate_script_asset_manifest(document)?;
         let published = Arc::new(document.clone());
         // Acquire every fallible guard before replacing even the first field.
         // A failed settings lock must leave both document readers on the old

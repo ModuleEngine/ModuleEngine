@@ -33,7 +33,7 @@ For a packaged Windows Editor, run `.\ModuleEngine.exe` from the package directo
 | Distribution | Purpose |
 | --- | --- |
 | Full | Change Engine architecture and sources with a complete compatible source manifest. Edit Project data. |
-| Team | Edit exposed Project settings, scenes, and permitted game Rust within a frozen Engine. For an unfamiliar Team project, compilation waits for [project permission](docs/distribution.md#team-custom-rust-permission). |
+| Team | Edit exposed Project settings, scenes and parameters of installed systems within a frozen Engine. Use a matching prebuilt Player variant. |
 | Player | Run the packaged game using its prebuilt logic and shaders. |
 
 <a id="области-редактора"></a>
@@ -52,7 +52,7 @@ Start with **File → New Project → Crate Garden**. **Scene**, **Hierarchy**, 
 .\ModuleEngine.exe --export-game projects/first-game/project.json player-build
 ~~~
 
-Run these examples from an Editor package with the project JSON, or replace the paths with the executable and project you use. For Player export, choose a new or empty output directory. The delivered Player opens `player.json` with its prebuilt Rust workers and SPIR-V. Full and Team Editor exports require compatible Full sources. See [distributions](docs/distribution.md) and [Player export](docs/player.md).
+Run these examples from an Editor package with the project JSON, or replace the paths with the executable and project you use. For Player export, choose a new or empty output directory. The delivered Player opens `player.json` and uses [native game rules](docs/native-game.md) and SPIR-V. Full and Team Editor exports require compatible Full sources. See [distributions](docs/distribution.md) and [Player export](docs/player.md).
 
 <a id="проверка"></a>
 

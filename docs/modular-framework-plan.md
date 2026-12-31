@@ -4,7 +4,9 @@
 
 **Document scope.** The [product roadmap](product-roadmap.md#map) owns stage status and acceptance. The technical requirements, accepted decisions and historical estimates below are retained. Estimates and initial observations describe their recorded revision and do not schedule or launch new work. The [index](README.md) lists current contracts.
 
-**Implemented results.** The initial inventory in sections 3–4 is historical. Typed actor and ArpgFrame access, Rapier snapshots with replay, AABB physics, script.runtime and game packages are delivered. MF-1.7 supplies sequential jobs.inline. MF-3.5 reuses identical deformation and buffers, with GPU skinning selected when available. Shared Arc<Mesh> ownership and an inter-frame palette cache need separate evidence. See [modularity](modularity.md), [typed ticks](shared-game-host.md#native-module-data), [physics](physics-rapier.md) and [measurements](bench.md).
+**Implemented results.** The initial inventory in sections 3–4 is historical. Typed actor and ArpgFrame access, Rapier snapshots with replay, AABB physics and game packages are delivered. MF-1.7 supplies sequential jobs.inline. MF-3.5 reuses identical deformation and buffers, with GPU skinning selected when available. Shared Arc<Mesh> ownership and an inter-frame palette cache need separate evidence. See [modularity](modularity.md), [typed ticks](shared-game-host.md#native-module-data), [physics](physics-rapier.md) and [measurements](bench.md).
+
+**Superseded execution model.** References to script dispatch, worker packaging and worker caches below describe the 2026 inventory. Use [native projects](native-game.md) for current game code and [verification](verification.md) for current test commands.
 
 29 November 2026. Baseline: `main` at `f14470f`, after R5/R6 and PR #85. The original plan proposed changes. It included no implementation or pull request.
 

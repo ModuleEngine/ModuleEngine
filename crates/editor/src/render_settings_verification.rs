@@ -25,12 +25,10 @@ fn require(ok: bool, reason: &str) -> Result<(), String> {
 pub(crate) fn sample(backend: &Path) -> Result<GraphDocument, String> {
     let mut document = crate::host::gpu_document(WorldKind::Ecs, RenderPath::Forward);
     document.name = "Contrasting edges".into();
-    document.root.nodes.retain(|node| {
-        !matches!(
-            node.module.as_str(),
-            "custom.rust" | "custom.rust.update" | "clock.time" | "scalar.value"
-        )
-    });
+    document
+        .root
+        .nodes
+        .retain(|node| !matches!(node.module.as_str(), "clock.time" | "scalar.value"));
     let ids = document
         .root
         .nodes
@@ -41,7 +39,6 @@ pub(crate) fn sample(backend: &Path) -> Result<GraphDocument, String> {
         .root
         .edges
         .retain(|edge| ids.contains(&edge.from_node) && ids.contains(&edge.to_node));
-    document.custom_sources.clear();
     document.project.rules.clear();
     let mut game = GameProject::empty();
     let scene = game
@@ -168,17 +165,11 @@ pub fn run(output: &Path) -> Result<Value, String> {
         HostOptions {
             asset_root: on_root.clone(),
             backend_root: Some(backend.clone()),
-            compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
-            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: false,
         },
         None,
-    )?;
-    require(
-        host.slots.is_empty(),
-        "Static sample unexpectedly created Custom workers",
     )?;
     require(
         host.presentation_id().is_none(),
@@ -244,7 +235,7 @@ pub fn run(output: &Path) -> Result<Value, String> {
         "render_size":[WIDTH,HEIGHT],"camera":camera,"state":state,
         "changed_pixels":pixels,"restored_frame_exact":true,"world_camera_geometry_preserved":true,
         "authored_documents_unchanged":true,"authored_file_bytes_unchanged":true,"save_reopen_equal":true,
-        "geometry_stats":enabled.stats,"custom_workers":0,"services_enabled":false,
+        "geometry_stats":enabled.stats,"services_enabled":false,
         "fixture_on":{"project":on_root.join("project.json"),"files":on_hashes},
         "fixture_off":{"project":off_root.join("project.json"),"files":off_hashes},
         "composition":{"engine_profile":on.engine_profile,"engine_lock":on.engine_lock,"module_versions":on.module_versions},

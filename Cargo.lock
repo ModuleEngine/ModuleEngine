@@ -2098,34 +2098,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "module-engine-custom"
-version = "0.4.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "serde_json",
- "syn 2.0.119",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "module-engine-editor"
 version = "0.4.0"
 dependencies = [
  "eframe",
  "glam 0.33.12",
+ "libc",
  "module-engine-content",
  "module-engine-core",
- "module-engine-custom",
  "module-engine-editor-composition",
  "module-engine-game-ui",
  "module-engine-host",
  "module-engine-host-services",
+ "module-engine-jobs",
  "module-engine-native-ui",
  "module-engine-player",
  "module-engine-project",
- "module-engine-script",
  "module-engine-vulkan",
  "png",
  "rfd",
@@ -2188,9 +2176,9 @@ dependencies = [
  "module-engine-core",
  "module-engine-game-kit",
  "module-engine-host-services",
+ "module-engine-jobs",
  "module-engine-project",
  "module-engine-project-puzzle",
- "module-engine-script",
  "module-engine-two-arenas",
  "module-engine-vulkan",
  "png",
@@ -2210,6 +2198,14 @@ dependencies = [
  "nanomp3",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "module-engine-jobs"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2261,12 +2257,12 @@ dependencies = [
  "module-engine-game-ui",
  "module-engine-host",
  "module-engine-host-services",
+ "module-engine-jobs",
  "module-engine-native-ui",
  "module-engine-physics-aabb",
  "module-engine-physics-rapier",
  "module-engine-project",
  "module-engine-project-puzzle",
- "module-engine-script",
  "module-engine-two-arenas",
  "module-engine-vulkan",
  "png",
@@ -2299,21 +2295,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "module-engine-script"
-version = "0.4.0"
-dependencies = [
- "find-msvc-tools",
- "libc",
- "module-engine-core",
- "proc-macro2",
- "serde",
- "serde_json",
- "sha2",
- "syn 2.0.119",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "module-engine-two-arenas"
 version = "0.4.0"
 dependencies = [
@@ -2322,7 +2303,6 @@ dependencies = [
  "module-engine-game-ui",
  "module-engine-host",
  "module-engine-physics-rapier",
- "module-engine-script",
  "serde_json",
 ]
 

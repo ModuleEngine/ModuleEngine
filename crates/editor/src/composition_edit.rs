@@ -293,9 +293,13 @@ impl Editor {
         if !self.game_workbench.preview_needs_rebuild(&self.document) {
             return Ok(());
         }
-        let (root, compile, kind) = self.game_context()?;
-        self.game_workbench
-            .rebuild_author_preview(&self.document, &root, compile.as_deref(), kind)
+        let (root, native_root, kind) = self.game_context()?;
+        self.game_workbench.rebuild_author_preview(
+            &self.document,
+            &root,
+            native_root.as_deref(),
+            kind,
+        )
     }
 
     pub(super) fn apply_composition(&mut self) -> Result<(), String> {
@@ -662,12 +666,10 @@ mod tests {
             module_engine_host::HostOptions {
                 asset_root: fixture.root.clone(),
                 backend_root: Some(backend.clone()),
-                compile_root: None,
                 render: module_engine_host::RenderMode::Headless { world_node },
                 // Headless execution is separate from the enabled-registry
                 // before/after request control above; it opens no endpoint.
                 services: module_engine_host_services::HostServiceRegistry::new(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: true,
             },
             None,
@@ -1090,11 +1092,11 @@ mod tests {
 
     fn preview_fixture() -> (Fixture, Editor, CapabilityRecord) {
         let (fixture, mut editor) = Fixture::new(true);
-        let (assets, compile, kind) = editor.game_context().unwrap();
+        let (assets, native_root, kind) = editor.game_context().unwrap();
         editor.game_workbench.set_deferred_preparation(false);
         editor
             .game_workbench
-            .ensure_preview(&editor.document, &assets, compile.as_deref(), kind)
+            .ensure_preview(&editor.document, &assets, native_root.as_deref(), kind)
             .unwrap();
         editor.game_workbench.set_deferred_preparation(true);
         let backend = &editor.distribution.as_ref().unwrap().package_root;

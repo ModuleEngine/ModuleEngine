@@ -98,7 +98,7 @@ class RegistryTests(Fixture):
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
         self.assertLessEqual({"quick", "contracts", "clippy", "native", "native-tools", "package", "render",
-                              "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity",
+                              "perf-cpu", "module-parity",
                               "export-reproducibility", "feature-subsets"}, set(self.data["profiles"]))
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
@@ -108,28 +108,28 @@ class RegistryTests(Fixture):
         render = verify.plan(self.data, self.steps, "render")["steps"]
         self.assertEqual([s["id"] for s in render if s.get("ignored")], ["r23-host-vulkan"])
         self.assertEqual({s["id"] for s in ignored if s.get("excluded")}, {
-            "taa-cost-diagnostic", "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
+            "taa-cost-diagnostic", "fixture-emitter", "g1-team-palette", "audio-loopback", "native-dialogs",
             "render-settings-history",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
-            "r12-player-stable-id-ipc",
             "stabilize-material-filtering-probe",
             "stabilize-material-filtering-mip-probe",
             "r16-s3-vulkan", "r71-gltf-playback",
-            "rust-prototype-routes",
-            "r61-custom-physics", "r61-s2-physics",
+            "native-game-routes",
+            "r61-s2-physics",
             "g1-idle-history",
             "first-slots-process-child",
         })
-        script_runtime = verify.plan(self.data, self.steps, "script-runtime")["steps"]
-        self.assertEqual([s["id"] for s in script_runtime if s.get("ignored")], [
-            "custom-player-settings", "custom-player-settings-rollback",
-            "custom-player-settings-stale", "r12-existing-game-roundtrip",
-            "native-reuse", "native-slow-ui",
+        native = verify.plan(self.data, self.steps, "native")["steps"]
+        self.assertEqual([step["id"] for step in native], [
+            "native-stable-ids", "native-player-stable-ids", "native-project-roundtrip", "native-world-ready", "native-slow-ui",
+            "native-fault", "native-menu", "native-physics-cpu", "cargo-products", "native-cache", "native-jobs-cpu",
         ])
-        self.assertEqual(len(verify.plan(self.data, self.steps, "native")["steps"]), 5)
+        self.assertEqual([s["id"] for s in native if s.get("ignored")], ["native-player-stable-ids"])
+        self.assertTrue(self.steps["native-player-stable-ids"]["exact"])
+        self.assertIn("sharedGPU", self.steps["native-player-stable-ids"]["resources"])
         self.assertEqual(len(verify.plan(self.data, self.steps, "package")["steps"]), 2)
         tools = verify.plan(self.data, self.steps, "native-tools")["steps"]
-        self.assertEqual([step["id"] for step in tools], ["native-linker", "native-context", "native-exe-spellings"])
+        self.assertEqual([step["id"] for step in tools], ["cargo-products", "native-cache", "native-jobs-cpu"])
         self.assertFalse(any("sharedGPU" in step.get("resources", []) for step in tools))
         editor_tests = [s for s in self.data["steps"] if s.get("package") == "module-engine-editor"]
         self.assertTrue(editor_tests)
@@ -155,7 +155,7 @@ class RegistryTests(Fixture):
             self.assertTrue(all(step["release"] and step["ignored"] and step["exact"]
                                 and step["status"] == "planned" and step["perf_metrics"]
                                 for step in chosen))
-        for name in set(self.data["profiles"]) - {"perf-cpu", "perf-cpu-custom"}:
+        for name in set(self.data["profiles"]) - {"perf-cpu"}:
             self.assertTrue(set(ids).isdisjoint(self.data["profiles"][name]["steps"]))
 
     def test_module_boundary_baseline_has_its_own_release_profile(self):
@@ -224,10 +224,10 @@ class RegistryTests(Fixture):
                     verify.plan(self.data, restricted, name, system)
 
     def test_windows_only_is_an_explicit_linux_skip(self):
-        chosen = verify.plan(self.data, self.steps, "native", "linux")["steps"]
+        chosen = verify.plan(self.data, self.steps, "module-parity", "linux")["steps"]
         skipped = [s for s in chosen if s["status"] == "skipped"]
-        self.assertEqual([s["id"] for s in skipped], ["native-exe-spellings"])
-        self.assertTrue(skipped[0]["reason"])
+        self.assertEqual([s["id"] for s in skipped], ["r15-event-replay", "mf-post-effect-delivery"])
+        self.assertTrue(all(s["reason"] for s in skipped))
 
     def test_clippy_is_explicit_strict_and_does_not_duplicate_formatting(self):
         chosen = verify.plan(self.data, self.steps, "clippy")["steps"]
@@ -378,14 +378,16 @@ class ExecutionTests(Fixture):
             runner.prepare = lambda: None
             runner.test = lambda step: (
                 {"passed_count": 0, "test_skips": verify.test_skips(marker, ["case::one"])}
-                if step["id"] == "native-reuse" else {"passed_count": 1}
+                if step["id"] == "native-world-ready" else {"passed_count": 1}
             )
             with redirect_stdout(io.StringIO()):
                 results, failed = runner.run(strict)
             self.assertEqual(failed, strict)
-            self.assertEqual(results[0]["status"], "failed" if strict else "skipped")
-            self.assertEqual(results[0]["test_skips"], {"case::one": "DXC: absent"})
-            self.assertEqual(results[1]["status"], "not_run" if strict else "passed")
+            by_id = {result["id"]: result for result in results}
+            world = by_id["native-world-ready"]
+            self.assertEqual(world["status"], "failed" if strict else "skipped")
+            self.assertEqual(world["test_skips"], {"case::one": "DXC: absent"})
+            self.assertEqual(by_id["native-slow-ui"]["status"], "not_run" if strict else "passed")
 
     def test_exact_zero_is_failure_and_later_steps_not_run(self):
         runner = self.runner()
@@ -408,7 +410,7 @@ class ExecutionTests(Fixture):
             stderr = prefix.with_suffix(".stderr.log")
             stderr.write_bytes(b"")
             return {"argv": argv, "stdout": str(log), "stderr": str(stderr), "exit_code": 0}
-        with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/normal/dxc/lib", "PATH": "normal tool path"}):
+        with patch.object(os, "environ", {**os.environ, "LD_LIBRARY_PATH": "/normal/dxc/lib", "PATH": "normal tool path"}):
             runner = self.runner(executor=fake)
         runner.artifact = lambda _: {"path": str(self.binary), "sha256": verify.digest(self.binary)}
         step = {"filter": "case::one", "exact": True, "ignored": True}

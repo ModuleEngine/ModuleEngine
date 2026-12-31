@@ -14,7 +14,6 @@ fn fixture() -> (GraphDocument, CompositionContext) {
     let composition =
         CompositionContext::new(ModuleRegistry::builtin(), SystemRegistry::builtin()).unwrap();
     let mut document = demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     document.root.nodes.retain(|node| {
         matches!(
             node.id.as_str(),
@@ -52,10 +51,8 @@ fn build(document: GraphDocument, composition: CompositionContext) -> GameHost {
         HostOptions {
             asset_root: env!("CARGO_MANIFEST_DIR").into(),
             backend_root: None,
-            compile_root: None,
             render: RenderMode::Graph,
             services: Default::default(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

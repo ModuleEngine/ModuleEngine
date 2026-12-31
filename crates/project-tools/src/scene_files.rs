@@ -180,6 +180,7 @@ fn bindings(document: &GraphDocument) -> Result<BTreeMap<String, SceneAssetBindi
 }
 
 pub fn validate_scene_sources(document: &GraphDocument) -> Result<(), String> {
+    module_engine_core::validate_native_only_document(document)?;
     bindings(document).map(|_| ())
 }
 
@@ -254,6 +255,7 @@ pub fn read_project_source(path: &Path) -> Result<LoadedProject, String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value = crate::engine_migration::parse_source(&raw)?;
     schema(&value)?;
+    module_engine_core::validate_native_only_document_value(&value)?;
     let storage = value
         .as_object_mut()
         .ok_or("Project must be an object")?
@@ -646,6 +648,7 @@ fn equivalent_project_metadata(a: &[u8], b: &[u8]) -> Result<bool, String> {
 pub type EncodedProjectSources = (Vec<u8>, BTreeMap<String, Vec<u8>>);
 
 pub fn encode_project_sources(document: &GraphDocument) -> Result<EncodedProjectSources, String> {
+    module_engine_core::validate_native_only_document(document)?;
     let sources = bindings(document)?;
     let mut value = serde_json::to_value(document).map_err(|e| e.to_string())?;
     let mut files = BTreeMap::new();

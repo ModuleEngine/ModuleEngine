@@ -2,13 +2,15 @@
 
 [English](shared-game-host.md) | [Русский](ru/shared-game-host.md) | [Documentation](README.md)
 
-`module-engine-host` owns authored sessions, transactional Rust Custom adapters,
-renderer candidates, content caches and the interactive actor. Applications pass
-one cloned `CompositionContext`, resolved asset/compilation/backend locations and
-`HostOptions`. It has no production dependency on editor UI, Vulkan, ARPG, Puzzle
-or Two Arenas. Gameplay packages supply their pure contributions through the
-selected schedule. The editor's `game_host` module only resolves application
-policy and forwards construction.
+`module-engine-host` owns native authored sessions, renderer candidates, content
+caches and the interactive actor. Applications supply one `CompositionContext`,
+asset/backend roots and `HostOptions`. It has no production dependency on the
+editor UI, Vulkan or a particular game. Native gameplay packages register
+`ExecutableSystem` factories and pure contributions for the selected schedule.
+The editor wrapper resolves application policy and forwards construction.
+The [native game contract](native-game.md) replaces source-backed Custom Rust:
+legacy executable nodes or nonempty legacy source maps are rejected before
+host factories run, without rewriting authored files.
 
 <a id="worker-publications"></a>
 
@@ -33,11 +35,11 @@ world or an explicit state change outside the tick discards this opportunity.
 A retained snapshot cannot change the live renderer's change cursor. The
 first read after an entity edit can still copy the entire entity store.
 
-During a publication the settings and script menus use the same settings
-snapshot. Before each scheduled node the executor updates every `GameInput`
-and `GameEvents` binding in place and leaves ordinary resource payloads alone.
-Rollback checkpoints still cover the mutable tick. This does not eliminate
-the first world copy after a tick or the cost of collecting Custom status.
+During publication, native menus and rendering use the same settings snapshot.
+Before each scheduled node, the executor refreshes every `GameInput` and
+`GameEvents` binding and leaves ordinary resources alone. Rollback checkpoints
+cover the mutable native tick. This does not eliminate the first world copy
+after a committed tick.
 
 When a system sets `control.halted`, the worker stops scheduling simulation
 steps and presents the last committed pose. Notifications, service polling,
@@ -46,23 +48,40 @@ a halt, so restarting a playing session resumes normal scheduling.
 
 <a id="player-settings"></a>
 
-## Script settings, menus and preference ownership
+<a id="script-settings-menus-and-preference-ownership"></a>
 
-GameHost resolves one `ScriptSettingsSnapshot` from the current Project variants/conditions, raw render controls and accepted local choices. The same resolver supplies Custom input, menu snapshots and actual rendering: local choices override their group's rules and raw commands, while untouched groups keep the previous precedence. Unsupported/shared-target recipes are not bindable; an ambiguous effective value is `selected: None`, not a fabricated preset. `ScriptContext::request_setting` is a convenience check, not the publication boundary. A candidate with setting requests is renderer-validated even if it contains no raw RenderCommands. A refused request preserves this system's accepted state, controls, choices and menu and publishes its refusal separately; it does not write a preference. Other accepted systems in the tick remain governed by the existing transaction contract.
+## Native settings, menus and preference ownership
 
-Accepted `ScriptUiPanel` descriptions are owned by their Custom execution-node instance. Only that instance receives its `ui_actions`; IDs containing punctuation do not alias. The host validates descriptions and keeps the previous menu on a malformed candidate. Removed/unbindable settings are filtered from Choice items. Applications render the description with current accepted settings, and retain a separate setting snapshot with the frame actually published. Pending/failed preparation cannot make a latest menu selection certify retained old pixels; a mismatch is **Applying**. Presentation and storage status are separate.
+GameHost resolves one `PlayerSettingsSnapshot` from Project variants and conditions,
+raw render controls and accepted local choices. Local choices override their group’s rules
+and raw commands; untouched groups retain their precedence. Unsupported/shared
+target recipes cannot bind, and ambiguity yields `selected: None`.
+`request_player_settings` validates a bounded batch of at most 128 requests
+against the renderer before publishing choices or a preference write. Refusal
+preserves the accepted choices and stored bytes and exposes a separate reason.
 
-`GameProject.player_preferences: Option<PlayerPreferencesConfig>` explicitly opts in with a stable namespace. Host creates a separate preferences owner from the provider of `preferences.storage@1`. The built-in JSON provider still receives save slot `player-settings`, data key `module-engine.player-settings`, payload version 1, and reserved event `module-engine.player-settings.save`. Gameplay persistence cannot claim the same namespace and save slot through that provider. Custom cannot forge the reserved event. The storage provider is selected from installed native services. Registration alone performs no filesystem work; disabled services, including isolated previews, do not read/write player saves.
+`set_player_menu(instance, panels)` accepts validated `PlayerUiPanel` descriptions
+only for an exact scheduled native system instance. Malformed descriptions and
+unknown owners preserve the previous menu. Removed/unbindable settings are
+filtered from Choice items. Only the exact accepted owner/item key routes a
+Choice action; punctuation does not create aliases and unrelated actions have
+no implicit effect. Host stages the batch before a native tick and publishes it
+only if a tick commits, including a committed prefix before a later failure.
+Rejected ticks preserve choices and preference bytes. Direct application API
+requests are separately explicit operations. Applications retain the settings
+of the frame actually shown: a newer accepted choice does not cancel an accepted
+in-flight old frame or certify its pixels; a mismatch is **Applying**.
+
+`GameProject.player_preferences: Option<PlayerPreferencesConfig>` explicitly opts in with a stable namespace. Host creates a separate preferences owner from the provider of `preferences.storage@1`. The built-in JSON provider still receives save slot `player-settings`, data key `module-engine.player-settings`, payload version 1, and reserved event `module-engine.player-settings.save`. Gameplay persistence cannot claim the same namespace and save slot through that provider. Gameplay cannot forge the reserved event: Host filters it out before delivering game events to services. The storage provider is selected from installed native services. Registration alone performs no filesystem work; disabled services, including isolated previews, do not read/write player saves.
 
 The application chooses a writable local-user root. Standalone defaults use an absolute `LOCALAPPDATA` or `XDG_DATA_HOME` with `ModuleEngine/profiles`, otherwise absolute `HOME/.local/share/ModuleEngine/profiles`; there is no package/current-directory fallback. `--state-root <absolute-profile-folder>` isolates a profile. Namespace and slot are encoded beneath that root, so moving a package does not change the game identity. Authored and sealed distributed files remain separate from these preferences.
 
-On load, valid stored option IDs become local choices; unavailable options fall back to current valid Project resolution with a reason, while unknown payload entries are retained. Malformed/incompatible saves use the service's read-only policy and are not silently replaced. Accepted choices stage a persistence event after validation. A write failure keeps the accepted session choice and records `persistence.saved:false` plus an error; it does not turn an accepted choice into a refusal. Retrying the current option can retry that write. The previous saved data and the persistence service's existing atomic-publication/recovery guarantees remain authoritative. Examples and menu/API limits are in [Custom Rust](custom-rust.md#script-settings-menu) and [settings](settings.md#player-menu-preferences).
+On load, valid stored option IDs become local choices; unavailable options fall back to current valid Project resolution with a reason, while unknown payload entries are retained. Malformed/incompatible saves use the service's read-only policy and are not silently replaced. Accepted choices stage a persistence event after validation. A write failure keeps the accepted session choice and records `persistence.saved:false` plus an error; it does not turn an accepted choice into a refusal. Retrying the current option can retry that write. The previous saved data and the persistence service's existing atomic-publication/recovery guarantees remain authoritative. Examples and menu/API limits are in [native games](native-game.md) and [settings](settings.md#player-menu-preferences).
 
-Settings, menus and [synchronous physics queries](physics-rapier.md) use exact
-SDK data/API identity `module-engine-data-api/v4` across linked Core, worker
-probe and packets, prebuilt metadata and Engine/Player locks. Earlier
-artifacts require an explicit compatible rebuild and contract update. SDK
-identity covers the data and API boundary.
+Settings, menus and physics queries use exact SDK data/API identity
+`module-engine-data-api/v5` in linked Core and Engine/Player locks. A source
+consumer must rebuild against the selected SDK when this identity changes.
+There is no precompiled script transport or worker-protocol pin.
 
 ## Authored data and runtime preparation
 
@@ -80,26 +99,24 @@ preparation boundary. A rejected preparation preserves the accepted document,
 session and preview; restarting Play rebuilds from its accepted runtime copy.
 Preparation is not permission to alter a Team blueprint.
 
-`GameHost::shared_document()` returns an immutable generation of the accepted
-document. The host's Custom bindings and the Editor preview can retain that
-same generation. An existing reader keeps its previous version across an edit.
-The host acquires the configuration, any affected render controls and player
-settings before publishing a replacement. A failed lock leaves the old
-document and controls in effect. Direct callers of `bind_game_registry` can
-still provide their own mutable document.
+`GameHost::shared_document()` returns one immutable accepted generation that
+Editor preview and other native readers can retain. Existing readers keep the
+old generation across an edit. Configuration, affected render controls and
+player settings are acquired before publication; a failed lock preserves the
+previous document and controls. `instance_id()` identifies one Host across
+refresh, synchronization and restart, rather than a compiled child process.
 
 With no preview host, the Editor updates its selection without preparing a
 document copy for preview. If a legacy world selection changes the input during
 host construction, the Editor keeps the exact requested document for comparison.
 An edit to a scene still validates resources and prepares a new session.
-These rules do not share live world or script state with Play.
+These rules do not share live world or native system state with Play.
 
 On a whole-game Restart, the host requests the latest confirmed profile before stopping the old world. The persistence service contributes only its declared data key. Other services contribute nothing on restart by default. A pending or failed save refuses the restart. Wait for confirmation or resolve the save error, then retry explicitly. The previous session and worker epoch remain active. Ordinary Restart never asks the storage service to reset a slot.
 
-If a peer rejects teardown after the restart candidate has been prepared, the
-active Custom slot retains its committed script state. The next step resumes
-that slot without resetting it to the initial declaration. A successful Restart
-continues to create new script instances.
+If a peer rejects teardown after restart preparation, the current native
+session and its committed system state remain available. A successful Restart
+recreates the world and native system state from the accepted project.
 
 Editor delivery prepares active components and source-owned data, validates the
 derived projection and required contracts, then retains the exact authored
@@ -200,11 +217,10 @@ resource. Default systems and contracts without this validator use the
 portable boundary. On acceptance Core publishes the value. On rejection it
 restores the previous world, module data, events and system state.
 
-The stock Rapier step operates on ECS components and transforms. Custom Rust
-exchanges ECS data, input, events and its own script state. The ARPG frame
-therefore stays typed across both systems while their world/event changes
-remain visible to later nodes. Final presentation still reads the accepted
-frame as portable data, with deserialization borrowing the JSON value.
+The stock Rapier step operates on ECS components and transforms. Native
+systems that do not access portable module data can retain the typed ARPG
+frame while their world/event changes remain visible to later nodes. Final
+presentation still reads accepted portable data without changing its keys.
 
 <a id="arpg-health-payload"></a>
 
@@ -218,7 +234,7 @@ previous world, events and system state before a retry.
 Interactive gameplay keeps its authoritative fixed 1/60-second step. Host retains
 two adjacent follow-camera targets, current object lifetimes and enough of the
 previous accepted pose to interpolate. `try_render_interpolated(width, height, alpha)` evaluates
-an immutable presentation without advancing systems, Custom, input, events or
+an immutable presentation without advancing systems, input, events or
 audio. The synchronous `render`/CLI route continues to use current state.
 This implementation is undergoing P0 verification; its presence is not a passed
 performance gate.
@@ -260,7 +276,6 @@ map must signal a camera cut through the same discontinuity event.
 Restart, accepted code/content/configuration replacement and scene transitions
 discard old endpoints. `SceneChanged` also resets history for the same scene name.
 Native systems signal discontinuous motion with `GameEvent::presentation_reset()`;
-existing Rust Custom uses `ctx.emit_event(serde_json::json!("PresentationReset"))`.
 External owners use `reset_presentation_history()`. No distance heuristic reliably
 distinguishes motion from teleportation: teleporting modules must send the signal.
 Rejected transactions/candidates do not publish a reset.
@@ -274,12 +289,12 @@ alpha or visual time alone cannot qualify a static pair. `None` retains the last
 completed frame; failure cannot replace its identity or completion time.
 Time-only shader animation has no independent high-frequency capability here.
 
-Extra renders never invoke Custom. Pending Custom-emitted one-shot clear/copy
+Extra renders never execute game systems. Pending one-shot clear/copy
 operations retain order across ticks/failures until a successful render consumes
 its submitted batch once. The existing 4096-operation bound applies. Separately,
 selected `ReadyVariant`/`project_commands` recipes remain active on each actual
 render, including interpolated poses, and use committed simulation time; they do
-not run additional Custom or game calls. Headless execution discards GPU operations
+not run additional game calls. Headless execution discards GPU operations
 at each step call without GPU work or an unbounded command queue.
 
 <a id="r16-scene-updates"></a>
@@ -388,7 +403,7 @@ and queued-edge cancellation follow the committed operation. Later successful
 frames do not silently hide the service failure.
 
 The actor has one generic retirement atomic. A UI handle can signal it without
-waiting for a slow Custom call. Audio stream ownership prevents a retiring actor from
+waiting for a slow native system. Audio stream ownership prevents a retiring actor from
 playing over or stopping its successor's voice. See the service crate README.
 
 ## UI boundary and shutdown
@@ -397,11 +412,11 @@ playing over or stopping its successor's voice. See the service crate README.
 The editor supplies an egui repaint closure. The host crate has no egui context.
 Snapshots retain the actual completed frame tick, presentation revision and time,
 separately from newer state or errors. Commands and captured input edges remain
-bounded; one interactive tick yields back to the mailbox. Rejected Custom code,
+bounded; one interactive tick yields back to the mailbox. Native tick failures,
 epoch checks, priority restart and last-good state retain the previous protocol.
 
 Dropping a UI handle signals retirement and shutdown without joining. The owning
-thread destroys GPU/Custom/native resources. After the event loop,
+thread destroys GPU and native resources. After the event loop,
 `finish_after_ui` signals all remaining owners before joining them. Arbitrary
 native teardown side effects after a committed operation are not rollbackable.
 

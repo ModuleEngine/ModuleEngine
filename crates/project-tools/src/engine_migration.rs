@@ -1,7 +1,7 @@
 //! Explicit, in-memory adapters for known format 1/2/3 documents. Preparing a
 //! candidate performs no IO, simulation, compilation, or publication. A caller
 //! must attach `legacy_archive` to the format-4 document before saving the copy,
-//! then check package assets and compile active Custom against the selected SDK.
+//! then check the native composition and package assets against the selected SDK.
 //!
 //! Supported fields use the shared typed-record shapes known across formats
 //! 1/2/3, rather than a historical field-introduction table for every format.
@@ -81,6 +81,9 @@ fn legacy_source_schema(value: &Value) -> Result<u32, String> {
             "Explicit legacy migration supports formats 1, 2 and 3; found {source_schema}"
         ));
     }
+    // Known native contract fields must be checked before extracting unknown
+    // records. Otherwise a retired blueprint could be mistaken for opaque data.
+    module_engine_core::validate_native_only_document_value(value)?;
     Ok(source_schema)
 }
 
@@ -241,8 +244,6 @@ fn validate_source_contracts(
                 | "render.rasterize"
                 | "clock.time"
                 | "scalar.value"
-                | "custom.rust"
-                | "custom.rust.update"
                 | "interface.input"
                 | "interface.output"
                 | "game.motion"
@@ -270,6 +271,7 @@ fn validate_source_contracts(
                 | "game.health"
                 | "game.portals"
                 | "game.audio"
+                | "game.interaction-feedback"
                 | "puzzle.turn"
                 | "puzzle.result"
                 | "example.spin"
@@ -960,6 +962,32 @@ mod tests {
     }
 
     #[test]
+    fn legacy_custom_sources_are_refused_without_reinterpretation_or_archiving() {
+        let document = legacy(3);
+        let composition = composition();
+        let target = fixture_target(&composition, &document);
+        let mut value = serde_json::to_value(document).unwrap();
+        value["custom_sources"] = json!({"old":"fn old() {}"});
+        let raw = serde_json::to_vec_pretty(&value).unwrap();
+        let original = raw.clone();
+        assert!(
+            inspect_legacy_document(&raw)
+                .unwrap_err()
+                .contains("legacy Custom Rust")
+        );
+        let error = prepare_legacy_migration(
+            &raw,
+            &composition,
+            profile(),
+            SdkIdentity::current(),
+            &target,
+        )
+        .unwrap_err();
+        assert!(error.contains("legacy Custom Rust"), "{error}");
+        assert_eq!(raw, original);
+    }
+
+    #[test]
     fn explicit_supported_formats_capture_locks_without_touching_source_bytes() {
         let composition = composition();
         for source in 1..=3 {
@@ -977,9 +1005,6 @@ mod tests {
             document
                 .module_versions
                 .insert("archived.unknown".into(), "ancient".into());
-            document
-                .custom_sources
-                .insert("unused".into(), "// Keep exact unused source\n".into());
             document
                 .shader_sources
                 .insert("unused.hlsl".into(), "// Untouched shader\n".into());
@@ -1006,7 +1031,6 @@ mod tests {
                 candidate.document.module_versions["archived.unknown"],
                 "ancient"
             );
-            assert_eq!(candidate.document.custom_sources, document.custom_sources);
             assert_eq!(candidate.document.shader_sources, document.shader_sources);
             composition
                 .validate_lock(&candidate.document, Some(&SdkIdentity::current()))
@@ -1252,7 +1276,7 @@ mod tests {
         for path in [
             "/engine/enabled_modules",
             "/root/nodes/0/position",
-            "/custom_sources",
+            "/shader_sources",
         ] {
             let mut source = serde_json::to_value(&document).unwrap();
             *source.pointer_mut(path).unwrap() = json!({"future":null});

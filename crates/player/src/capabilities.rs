@@ -273,7 +273,6 @@ mod tests {
                 initial_camera: |_| Camera::default(),
                 follow_target: |_| None,
                 decorate_snapshot: |_, _| {},
-                script_input: |_| serde_json::Value::Null,
                 validate_event: |_| Ok(()),
                 validate_state: |_| Ok(()),
                 diagnostics: |_| serde_json::Value::Null,
@@ -320,18 +319,15 @@ mod tests {
 
     fn document(composition: &CompositionContext, game: Option<GameProject>) -> GraphDocument {
         let mut document = demo_document(WorldKind::Ecs);
-        document.root.nodes.retain(|n| {
-            !matches!(
-                n.module.as_str(),
-                "custom.rust" | "clock.time" | "scalar.value"
-            )
-        });
+        document
+            .root
+            .nodes
+            .retain(|n| !matches!(n.module.as_str(), "clock.time" | "scalar.value"));
         let ids: BTreeSet<_> = document.root.nodes.iter().map(|n| n.id.clone()).collect();
         document
             .root
             .edges
             .retain(|e| ids.contains(&e.from_node) && ids.contains(&e.to_node));
-        document.custom_sources.clear();
         document.game = game;
         let profile = EngineProfile::new(
             "fixture.inventory",
@@ -339,7 +335,6 @@ mod tests {
             EngineBlueprint {
                 root: document.root.clone(),
                 engine: document.engine.clone(),
-                custom_sources: Default::default(),
                 shader_sources: Default::default(),
                 default_execution: GameProject::empty().execution,
                 available_modules: composition.module_versions().into_keys().collect(),

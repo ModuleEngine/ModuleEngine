@@ -6,11 +6,11 @@
 `SystemRegistry`. The system registry owns a cloneable `ComponentRegistry`.
 Register a source extension once in the host composition root, with its component
 schemas, implementation versions and executable system factories. Inspector,
-project save validation, Play, gameplay Rust IPC, CLI and export use that
+project save validation, Play, native game execution, CLI and export use that
 registry and the activity derived from the composition.
 
 Core also supplies the mandatory native `ComponentRegistry::TRANSFORM` codec.
-Inspector uses its typed fields and the authored scene and Rust worker use its
+Inspector uses its typed fields and the authored scene and native game use its
 portable `translation`, `rotation` and `scale` representation. Native world
 validation checks the same codec. The reflected Bevy component lives on the
 stable object's ECS row. Its data travels in `object.transform` outside the
@@ -60,16 +60,7 @@ passes validation. If Apply, Remove or Inherit fails, the same draft remains
 available for correction or explicit discard. An accepted no-op clears only
 the submitted draft and does not create an Undo step.
 
-Schema payloads go to disk as JSON. Field names, literal dots, numeric object
-keys, nulls and unknown members stay in their original objects or arrays. JSON
-integer values through `u64::MAX` and finite floating-point values in the
-engine's `f64` representation retain their type and precision. Inspector keeps
-authored omissions when applying a clean draft, including a prefab draft.
-GameHost projects the current values of active schemas into the existing
-`ScriptContext.properties.components` wire field. This view can include
-effective defaults. `ctx.component_property(id, component, key)` reads an
-exact top-level key, returning `None` for absence and `Some(Value::Null)`
-for explicit null.
+Schema payloads go to disk as JSON. Field names, literal dots, numeric object keys, nulls and unknown members stay in their original objects or arrays. JSON integers through `u64::MAX` and finite `f64` values retain type and precision. Inspector keeps authored omissions on a clean Apply, including prefab drafts. Native systems read active resolved components through the ECS API. `world.component(id, component)` and JSON `get(key)` preserve an exact key, distinguishing absence from `Some(Value::Null)`. Typed read projections do not replace the authoritative JSON; effective defaults remain distinct from authored values.
 
 Numbers, booleans, enums and bounded text reuse the legacy property types.
 `ObjectReference { required_components, optional }` stores a nonzero scene-local

@@ -1,228 +1,12 @@
 //! Original GameHost regressions against the extracted generic host.
 use super::test_support::{
-    active_graph, aim_at, approve_fixture, audio_played, demo_document, game_registry,
-    graphics_only_change, modules, new_host, new_host_at, render_graph, retained_render_controls,
-    selected_render_graph, validate_candidate_controls, validate_render_settings_at,
+    active_graph, aim_at, approve_fixture, audio_played, demo_document, graphics_only_change,
+    modules, new_host, render_graph, retained_render_controls, selected_render_graph,
+    validate_candidate_controls, validate_render_settings_at,
 };
 use super::*;
-use module_engine_script::{ScriptCompiler, ScriptKind};
 use module_engine_vulkan::{RenderPath, VulkanRenderer};
 
-#[test]
-fn declared_resource_inputs_bound_packets_without_truncating_dynamic_access() {
-    let mut manifest = module_engine_project::AssetManifest::default();
-    manifest.assets.insert(
-        "used".into(),
-        module_engine_project::AssetEntry {
-            path: "assets/used.txt".into(),
-            sha256: "0".repeat(64),
-            dependencies: vec![],
-        },
-    );
-    let small = serde_json::to_value(&manifest).unwrap();
-    for index in 0..20_000 {
-        manifest.assets.insert(
-            format!("unreachable-{index:05}"),
-            module_engine_project::AssetEntry {
-                path: format!("assets/unreachable/{index:05}/{}.txt", "x".repeat(32)),
-                sha256: "0".repeat(64),
-                dependencies: vec![],
-            },
-        );
-    }
-    let large = serde_json::to_value(&manifest).unwrap();
-    let context_bytes = |manifest, inputs| {
-        let mut context = ScriptContext::new(0., 1. / 60., vec![]);
-        context.asset_paths = script_asset_paths(manifest, inputs).unwrap();
-        // Same request envelope as Worker::exchange, before its trailing newline.
-        serde_json::to_vec(&json!({"request_id":1,"sdk":SdkIdentity::current(),"context":context}))
-            .unwrap()
-    };
-    let none = ScriptWorldInputs {
-        resources: Some(BTreeSet::new()),
-        ..Default::default()
-    };
-    let exact = ScriptWorldInputs {
-        resources: Some(BTreeSet::from(["used".into()])),
-        ..Default::default()
-    };
-    eprintln!(
-        "resource input packet bytes: none small={} large={}; exact small={} large={}; dynamic small={} large={}",
-        context_bytes(&small, Some(&none)).len(),
-        context_bytes(&large, Some(&none)).len(),
-        context_bytes(&small, Some(&exact)).len(),
-        context_bytes(&large, Some(&exact)).len(),
-        context_bytes(&small, None).len(),
-        context_bytes(&large, None).len()
-    );
-    assert_eq!(
-        context_bytes(&small, Some(&none)),
-        context_bytes(&large, Some(&none))
-    );
-    assert_eq!(
-        context_bytes(&small, Some(&exact)),
-        context_bytes(&large, Some(&exact))
-    );
-    let all = script_asset_paths(&large, None).unwrap();
-    assert_eq!(all.len(), 20_001);
-    assert!(
-        CompiledScript::validate_asset_paths(&all)
-            .unwrap_err()
-            .to_string()
-            .contains("asset_paths static field")
-    );
-    assert_eq!(
-        all,
-        script_asset_paths(&large, Some(&ScriptWorldInputs::default())).unwrap()
-    );
-    assert!(context_bytes(&large, None).len() > 1024 * 1024);
-    let mut renamed = small;
-    renamed["assets"]["used"]["path"] = json!("assets/renamed.txt");
-    assert_eq!(
-        script_asset_paths(&renamed, Some(&exact)).unwrap()["used"],
-        "assets/renamed.txt"
-    );
-    renamed["assets"].as_object_mut().unwrap().remove("used");
-    assert!(
-        script_asset_paths(&renamed, Some(&exact))
-            .unwrap_err()
-            .contains("used")
-    );
-}
-
-#[test]
-fn scheduled_custom_resource_selection_reaches_the_real_worker() {
-    module_engine_script::requires_offline_sdk!();
-    module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
-    let root = super::test_support::workspace_root();
-    let mut document = demo_document();
-    document.asset_manifest = json!({"schema_version":1,"assets":{
-        "used":{"path":"assets/selected.txt","sha256":"0".repeat(64)},
-        "unrelated":{"path":"assets/unrelated.txt","sha256":"0".repeat(64)}
-    }});
-    document.custom_sources.insert(
-        "game-controller".into(),
-        r#"// module-engine-inputs: {"resources":["used"]}
-// module-engine-state: {"schema":"resources.v1","initial":{"path":"","count":0}}
-fn update(ctx: &mut ScriptContext) {
-    assert!(ctx.asset_path("unrelated").is_none());
-    ctx.state["path"] = serde_json::json!(ctx.asset_path("asset://used").unwrap());
-    ctx.state["count"] = serde_json::json!(ctx.asset_paths.len());
-}
-"#
-        .into(),
-    );
-    let mut host = new_host(document, &root, Some(&root), WorldKind::Ecs).unwrap();
-    host.services.set_enabled(false);
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    let slot = host.slots["game-controller"].clone();
-    assert_eq!(
-        slot.lock().unwrap().state().unwrap(),
-        json!({"path":"assets/selected.txt","count":1})
-    );
-    slot.lock().unwrap().stop_worker().unwrap();
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    assert_eq!(slot.lock().unwrap().state().unwrap()["count"], 1);
-    let accepted = host.accepted_document().clone();
-    let mut removed = accepted.clone();
-    removed.asset_manifest["assets"]
-        .as_object_mut()
-        .unwrap()
-        .remove("used");
-    let before_state = host.session.state().clone();
-    for deferred in [false, true] {
-        let result = if deferred {
-            host.sync_document_deferred(&removed)
-        } else {
-            host.sync_document(&removed)
-        };
-        assert!(result.unwrap_err().contains("Custom resource 'used'"));
-        assert_eq!(host.accepted_document(), &accepted);
-        assert_eq!(host.live_document.lock().unwrap().as_ref(), &accepted);
-        assert_eq!(host.session.state(), &before_state);
-    }
-    let fixture = module_engine_script::TestArtifactGuard::new(
-        &root.join(".work/test-temp"),
-        "resource-preflight",
-    )
-    .unwrap();
-    let source = slot.lock().unwrap().source().to_owned();
-    let compiler = ScriptCompiler::new(root.clone(), fixture.path().join("compile"));
-    let candidate = compiler
-        .compile_kind(
-            &source.replacen("[\"used\"]", "[\"missing\"]", 1),
-            ScriptKind::Update,
-        )
-        .unwrap();
-    for reset in [false, true] {
-        assert!(
-            host.apply_candidate("game-controller", candidate.clone(), reset)
-                .unwrap_err()
-                .contains("Custom resource 'missing'")
-        );
-        assert_eq!(slot.lock().unwrap().source(), source);
-        assert_eq!(host.session.state(), &before_state);
-    }
-    let candidate_state = slot.lock().unwrap().state().unwrap();
-    assert!(
-        host.apply_candidate_migrated("game-controller", &candidate, candidate_state)
-            .unwrap_err()
-            .contains("Custom resource 'missing'")
-    );
-    assert_eq!(host.accepted_document(), &accepted);
-    // An unconnected source has no resource consumer and must not block edits.
-    let mut unused = accepted.clone();
-    unused
-        .custom_sources
-        .insert("unconnected".into(), candidate.source().into());
-    host.sync_document(&unused).unwrap();
-    let mut huge = unused;
-    for index in 0..20_000 {
-        huge.asset_manifest["assets"][format!("unused-{index:05}")] = json!({
-            "path":format!("unused/{index:05}/{}.txt", "x".repeat(64)), "sha256":"0".repeat(64)
-        });
-    }
-    // Unrequested entries are allowed for the installed exact-ID consumer.
-    host.sync_document(&huge).unwrap();
-    let dynamic = compiler
-        .compile_kind(
-            &source.replacen("[\"used\"]", "null", 1),
-            ScriptKind::Update,
-        )
-        .unwrap();
-    let old_state = slot.lock().unwrap().state().unwrap();
-    let error = host
-        .apply_candidate("game-controller", dynamic.clone(), false)
-        .unwrap_err();
-    assert!(
-        error.contains("asset_paths static field") && error.contains("exceeds 1 MiB"),
-        "{error}"
-    );
-    assert_eq!(slot.lock().unwrap().source(), source);
-    assert_eq!(slot.lock().unwrap().state().unwrap(), old_state);
-    assert_eq!(host.accepted_document(), &huge);
-    assert_eq!(host.live_document.lock().unwrap().as_ref(), &huge);
-    Arc::make_mut(&mut host.live_document.lock().unwrap()).asset_manifest["assets"]["used"]["path"] =
-        json!("assets/renamed.txt");
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    assert_eq!(
-        slot.lock().unwrap().state().unwrap()["path"],
-        "assets/renamed.txt"
-    );
-    Arc::make_mut(&mut host.live_document.lock().unwrap()).asset_manifest["assets"]
-        .as_object_mut()
-        .unwrap()
-        .remove("used");
-    let before = slot.lock().unwrap().state().unwrap();
-    let error = host
-        .step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap_err();
-    assert!(error.contains("Custom resource 'used'"), "{error}");
-    assert_eq!(slot.lock().unwrap().state().unwrap(), before);
-}
 #[test]
 fn invalid_active_renderer_route_never_falls_back_to_unused_vulkan() {
     let original = demo_document();
@@ -297,7 +81,6 @@ fn invalid_active_renderer_route_never_falls_back_to_unused_vulkan() {
 }
 #[test]
 fn game_scene_and_dependency_watch_follow_wired_renderer_across_unused_reordering() {
-    module_engine_script::requires_offline_sdk!();
     module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -402,56 +185,9 @@ fn game_scene_and_dependency_watch_follow_wired_renderer_across_unused_reorderin
     );
     assert_eq!(render_graph(&document), active);
 }
+
 #[test]
-#[ignore = "wall-time diagnostic: explicitly measure slow Custom catchup without imposing a new simulation policy"]
-fn audit_slow_custom_catchup_wall_time() {
-    module_engine_script::requires_offline_sdk!();
-    module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let mut document = demo_document();
-    document.custom_sources.insert(
-        "game-controller".into(),
-        r#"// module-engine-state: {"schema":"audit.delay.v1","initial":{"delay_ms":0,"ticks":0}}
-fn update(ctx: &mut ScriptContext) {
-    let delay = ctx.state["delay_ms"].as_u64().unwrap_or(0);
-    std::thread::sleep(std::time::Duration::from_millis(delay));
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap_or(0) + 1);
-}
-"#
-        .into(),
-    );
-    let mut host = new_host(document, &root, Some(&root), WorldKind::Objects).unwrap();
-    host.services.set_enabled(false);
-    host.step(1. / 60., &GameInput::default()).unwrap();
-    let mut samples = Vec::new();
-    for delay in [8_u64, 80] {
-        host.slots["game-controller"]
-            .lock()
-            .unwrap()
-            .migrate_state(json!({"delay_ms":delay,"ticks":0}))
-            .unwrap();
-        host.step(1. / 60., &GameInput::default()).unwrap(); // start the new worker before timing
-        let started = Instant::now();
-        let ticks = host.step(0.25, &GameInput::default()).unwrap();
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.;
-        assert_eq!(ticks, 15);
-        assert!(elapsed_ms >= delay as f64 * ticks as f64);
-        samples.push(json!({"custom_delay_ms":delay,"dt":0.25,"fixed_ticks":ticks,"host_step_ms":elapsed_ms,"per_tick_timeout_ms":150}));
-    }
-    let report = json!({"kind":"synchronous-custom-catchup-diagnostic","samples":samples,"policy":"current fixed-step/catchup semantics retained; no frame-wall-time budget"});
-    println!("{}", serde_json::to_string_pretty(&report).unwrap());
-    std::fs::write(
-        root.join(".work/slow-custom-catchup-audit.json"),
-        serde_json::to_vec_pretty(&report).unwrap(),
-    )
-    .unwrap();
-}
-#[test]
-fn host_restart_restores_world_script_render_audio_and_camera_without_recompiling() {
-    module_engine_script::requires_offline_sdk!();
+fn host_restart_restores_native_world_render_audio_and_camera_without_rebuilding_renderer() {
     module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -464,10 +200,9 @@ fn host_restart_restores_world_script_render_audio_and_camera_without_recompilin
     host.camera.distance = 17.;
     host.restart().unwrap();
     let initial = host.session.state().clone();
+    let initial_systems = host.session.system_states();
     let camera = host.camera;
     let pixels = host.render(160, 90).unwrap().rgba;
-    let slot = host.slots["game-controller"].clone();
-    let executable = slot.lock().unwrap().executable().to_path_buf();
     host.step(
         1. / 60.,
         &module_engine_arpg::ArpgInput {
@@ -477,11 +212,9 @@ fn host_restart_restores_world_script_render_audio_and_camera_without_recompilin
         .into_input(),
     )
     .unwrap();
-    assert!(
-        slot.lock().unwrap().state().unwrap()["ticks"]
-            .as_u64()
-            .unwrap()
-            > 0
+    assert_eq!(
+        host.session.system_states()["game-controller"]["ticks"],
+        json!(1)
     );
     host.camera.target = [12., 0., 8.];
     host.services
@@ -529,6 +262,7 @@ fn host_restart_restores_world_script_render_audio_and_camera_without_recompilin
     host.restart().unwrap();
     assert_ne!(host.presentation_revision(), revision);
     assert_eq!(host.session.state(), &initial);
+    assert_eq!(host.session.system_states(), initial_systems);
     assert_eq!(host.camera, camera);
     if module_engine_host_services::WAV_PLAYBACK_SUPPORTED {
         assert_eq!(audio_played(&host), 0);
@@ -536,16 +270,6 @@ fn host_restart_restores_world_script_render_audio_and_camera_without_recompilin
         assert!(host.services.is_empty());
     }
     assert!(!host.services.enabled());
-    assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
-    assert_eq!(slot.lock().unwrap().executable(), executable);
-    let (state, declaration) = {
-        let script = slot.lock().unwrap();
-        (
-            script.state().unwrap(),
-            script.state_declaration().initial.clone(),
-        )
-    };
-    assert_eq!(state, declaration);
     assert!(host.overrides.lock().unwrap().enabled.is_empty());
     assert!(host.overrides.lock().unwrap().parameters.is_empty());
     assert!(host.overrides.lock().unwrap().resource_commands.is_empty());
@@ -569,84 +293,7 @@ fn host_restart_restores_world_script_render_audio_and_camera_without_recompilin
     );
     assert!(host.overrides.lock().unwrap().enabled.is_empty());
     assert_eq!(host.session.state(), &initial);
-}
-#[test]
-fn rejected_restart_keeps_the_live_custom_script_slot() {
-    module_engine_script::requires_offline_sdk!();
-    struct Guard;
-    impl ExecutableSystem for Guard {
-        fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-            Ok(())
-        }
-        fn stop(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-            Err("peer refused restart".into())
-        }
-    }
-
-    let root = super::test_support::workspace_root();
-    let fixture = module_engine_script::TestArtifactGuard::new(
-        &root.join(".work/test-temp"),
-        "resume-after-stop",
-    )
-    .unwrap();
-    let source = r#"// module-engine-state: {"schema":"resume.v1","initial":{"ticks":0}}
-fn update(ctx: &mut ScriptContext) {
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
-}
-"#;
-    let script = ScriptCompiler::new(root.clone(), fixture.path().join("compile"))
-        .compile_kind(source, ScriptKind::Update)
-        .unwrap();
-    let slot = Arc::new(Mutex::new(script));
-    let mut document = demo_document();
-    document
-        .custom_sources
-        .insert("game-controller".into(), source.into());
-    let mut registry = game_registry(
-        &document,
-        &root,
-        &BTreeMap::from([("game-controller".into(), slot.clone())]),
-        Arc::default(),
-    )
-    .unwrap();
-    registry
-        .register(
-            SystemDescriptor {
-                id: "test.reject_restart".into(),
-                state_schema: "guard/1".into(),
-                components: vec![],
-                ports: vec![],
-                requires: vec![],
-            },
-            |_| Ok(Box::new(Guard)),
-        )
-        .unwrap();
-    let mut game = document.game.unwrap();
-    game.execution.stages.push(SystemStage {
-        name: "Stop guard".into(),
-        nodes: vec![SystemNode {
-            id: "guard".into(),
-            module: "test.reject_restart".into(),
-            params: Value::Null,
-            bindings: Default::default(),
-            after: vec![],
-        }],
-    });
-    let mut session = GameSession::new_with_registry(game, WorldKind::Objects, registry).unwrap();
-    let tick = |session: &mut GameSession| {
-        assert_eq!(session.step(1. / 60., &GameInput::default()).unwrap(), 1);
-    };
-    tick(&mut session);
-    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], 1);
-    assert!(
-        session
-            .restart()
-            .unwrap_err()
-            .contains("peer refused restart")
-    );
-    tick(&mut session);
-    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], 2);
-    assert_eq!(session.system_states()["game-controller"]["ticks"], 2);
+    assert_eq!(host.session.system_states(), initial_systems);
 }
 
 #[test]
@@ -816,7 +463,6 @@ fn render_settings_validation_includes_unselected_presets_after_pass_removal() {
 }
 #[test]
 fn gpu_pass_removal_prunes_controls_only_on_acceptance_and_keeps_live_session() {
-    module_engine_script::requires_offline_sdk!();
     module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -837,7 +483,6 @@ fn gpu_pass_removal_prunes_controls_only_on_acceptance_and_keeps_live_session() 
         .unwrap();
     let state = host.session.state().clone();
     let camera = host.camera;
-    let slot = host.slots["game-controller"].clone();
     {
         let mut controls = host.overrides.lock().unwrap();
         controls.enabled.insert("aa".into(), false);
@@ -865,7 +510,6 @@ fn gpu_pass_removal_prunes_controls_only_on_acceptance_and_keeps_live_session() 
     }
     assert_eq!(host.session.state(), &state);
     assert_eq!(host.camera.target, camera.target);
-    assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
     assert!(!host.overrides.lock().unwrap().enabled.contains_key("aa"));
     assert!(host.overrides.lock().unwrap().resource_commands.is_empty());
     assert_eq!(
@@ -923,24 +567,8 @@ fn gpu_pass_removal_prunes_controls_only_on_acceptance_and_keeps_live_session() 
             .to_string()
             .contains("Unknown render pass new-unknown")
     );
-    assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
 }
-#[test]
-fn scheduled_rust_declares_typed_world_input_and_event_dependencies() {
-    let document = demo_document();
-    let registry = game_registry(
-        &document,
-        Path::new("."),
-        &BTreeMap::new(),
-        Arc::new(Mutex::new(RenderOverrides::default())),
-    )
-    .unwrap();
-    let mut graph = document.game.unwrap().execution;
-    registry.validate(&graph).unwrap();
-    let node = graph.stages.last_mut().unwrap().nodes.last_mut().unwrap();
-    node.bindings.insert("world".into(), "input".into());
-    assert!(registry.validate(&graph).is_err());
-}
+
 #[test]
 fn center_cursor_targets_ground_below_camera() {
     let c = Camera {
@@ -954,8 +582,7 @@ fn center_cursor_targets_ground_below_camera() {
     assert!((p[2] + 3.).abs() < 0.0001);
 }
 #[test]
-fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transactionally() {
-    module_engine_script::requires_offline_sdk!();
+fn author_preview_reuses_content_and_rejects_failed_edits_transactionally() {
     module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -983,13 +610,6 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
         let cached = host
             .content
             .load_model("assets/models/demo_crystal.glb")
-            .unwrap();
-        let slot = host.slots["game-controller"].clone();
-        let executable = slot.lock().unwrap().executable().to_path_buf();
-        let owned_state = json!({"ticks":17,"hits":3});
-        slot.lock()
-            .unwrap()
-            .migrate_state(owned_state.clone())
             .unwrap();
         let before_pixels = host.render(240, 135).unwrap().rgba;
         // A graph layout gesture must not reconstruct even a zero-tick
@@ -1036,8 +656,6 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
             );
             assert_eq!(host.accepted_document(), &document);
             assert_eq!(host.live_document.lock().unwrap().as_ref(), &document);
-            assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
-            assert_eq!(slot.lock().unwrap().state().unwrap(), owned_state);
             assert!(Arc::ptr_eq(
                 &cached,
                 &host
@@ -1079,9 +697,6 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
                     .load_model("assets/models/demo_crystal.glb")
                     .unwrap()
             ));
-            assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
-            assert_eq!(slot.lock().unwrap().executable(), executable);
-            assert_eq!(slot.lock().unwrap().state().unwrap(), owned_state);
             assert_eq!(host.camera.target, camera.target);
             assert_eq!(host.camera.distance, camera.distance);
         }
@@ -1242,8 +857,6 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
                 .load_model("assets/models/demo_crystal.glb")
                 .unwrap()
         ));
-        assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
-        assert_eq!(slot.lock().unwrap().state().unwrap(), owned_state);
         host.session
             .apply_commands(&[WorldCommand::SetTransform {
                 id: 1,
@@ -1255,7 +868,7 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
         host.session.transition("after-edit").unwrap();
         assert_eq!(host.session.state().scene, "after-edit");
         // A reset to the accepted authored entry scene also keeps the latest
-        // reparenting and transform, without compiling/replacing Custom.
+        // reparenting and transform, without replacing native execution.
         host.session.restart().unwrap();
         assert_eq!(host.session.state(), &accepted_state);
         host.step(0., &GameInput::default()).unwrap();
@@ -1265,232 +878,4 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
                 .contains("during Play")
         );
     }
-}
-#[test]
-fn relocated_game_uses_project_assets_and_installed_backend_for_rust_render_controls() {
-    module_engine_script::requires_offline_sdk!();
-    module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
-    let backend = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let assets = backend.join(format!(
-        ".work/test-temp/game-separated-roots-{}-{stamp}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(assets.join("assets")).unwrap();
-    std::fs::write(
-        assets.join("assets/project-marker.txt"),
-        "relocated project assets",
-    )
-    .unwrap();
-    let mut document = demo_document();
-    let game = document.game.as_ref().unwrap();
-    let mut files = game.audio_cues.values().cloned().collect::<Vec<_>>();
-    files.push("assets/models/demo_crystal.glb".into());
-    for relative in files {
-        let target = assets.join(&relative);
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::copy(backend.join(relative), target).unwrap();
-    }
-    document.custom_sources.insert("game-controller".into(), r#"// module-engine-state: {"schema":"project.assets.v1","initial":{"ticks":0,"marker":""}}
-fn update(ctx: &mut ScriptContext) {
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
-    ctx.state["marker"] = serde_json::json!(std::fs::read_to_string("assets/project-marker.txt").unwrap());
-    ctx.set_render_parameter("tonemap", "exposure", 1.25);
-}
-"#.into());
-    assert!(!assets.join("tools/dxc/dxc.exe").exists());
-
-    let mut host = new_host_at(
-        document.clone(),
-        &assets,
-        &backend,
-        Some(&backend),
-        WorldKind::Objects,
-    )
-    .unwrap();
-    host.services.set_enabled(false);
-    assert_eq!(host.root, assets.canonicalize().unwrap());
-    assert_eq!(host.backend_root, backend);
-    assert_ne!(host.root, host.backend_root);
-    host.step(1. / 60., &GameInput::default()).unwrap();
-    let state = host.slots["game-controller"]
-        .lock()
-        .unwrap()
-        .state()
-        .unwrap();
-    assert_eq!(state["marker"], "relocated project assets");
-    assert_eq!(state["ticks"], 1);
-    assert_eq!(
-        host.overrides.lock().unwrap().parameters["tonemap"]["exposure"],
-        1.25
-    );
-    let frame = host.render(160, 90).unwrap();
-    assert_eq!([frame.width, frame.height], [160, 90]);
-    assert!(!frame.rgba.is_empty());
-    let edited = document.custom_sources["game-controller"].replace(" + 1", " + 2");
-    let candidate = ScriptCompiler::new(backend.clone(), backend.join(".work/game-scripts"))
-        .compile_kind(&edited, ScriptKind::Update)
-        .unwrap();
-    host.apply_candidate("game-controller", candidate, false)
-        .unwrap();
-    host.step(1. / 60., &GameInput::default()).unwrap();
-    let state = host.slots["game-controller"]
-        .lock()
-        .unwrap()
-        .state()
-        .unwrap();
-    assert_eq!(state["marker"], "relocated project assets");
-    assert_eq!(state["ticks"], 3);
-    assert!(!assets.join("tools").exists());
-    drop(host);
-    let allowed = backend.join(".work/test-temp").canonicalize().unwrap();
-    let assets = assets.canonicalize().unwrap();
-    assert!(assets.starts_with(allowed));
-    std::fs::remove_dir_all(assets).unwrap();
-}
-
-#[test]
-fn declared_custom_inputs_keep_ecs_reads_commands_and_rollback_equivalent() {
-    module_engine_script::requires_offline_sdk!();
-    module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let mut document = demo_document();
-    let game = document.game.as_ref().unwrap();
-    let player = game.scenes[&game.entry_scene]
-        .objects
-        .iter()
-        .find(|entity| entity.components.contains_key("player"))
-        .unwrap()
-        .object
-        .id;
-    let source = r#"// module-engine-state: {"schema":"inputs.v1","initial":{"ticks":0,"mode":"ok","health":0.0}}
-fn update(ctx: &mut ScriptContext) {
-    let health = ctx.component_property(PLAYER, "health", "current").unwrap().as_f64().unwrap();
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
-    ctx.state["health"] = serde_json::json!(health);
-    ctx.emit_event(serde_json::json!({"input-parity":health}));
-    ctx.set_color(PLAYER, [250, 180, 75, 255]);
-    match ctx.state["mode"].as_str().unwrap() {
-        "missing" => ctx.set_position(u64::MAX, [0.0, 0.0, 0.0]),
-        "forbidden" => ctx.set_render_parameter("unexposed", "secret", 0.0),
-        _ => {}
-    }
-}
-"#
-    .replace("PLAYER", &player.to_string());
-    let combat = module_engine_arpg::manifest::COMBAT
-        .required_instance(&game.execution)
-        .unwrap()
-        .2
-        .id
-        .clone();
-    document
-        .custom_sources
-        .insert("game-controller".into(), source.clone());
-    let mut full = new_host(document.clone(), &root, Some(&root), WorldKind::Ecs).unwrap();
-    let mut compact = new_host(document, &root, Some(&root), WorldKind::Ecs).unwrap();
-    let step = |host: &mut GameHost, dt| host.step_budget(dt, &GameInput::default(), 1);
-    let snapshot = |host: &GameHost| {
-        (
-            serde_json::to_value(host.session.state()).unwrap(),
-            host.session.system_states(),
-            host.session.events().to_vec(),
-            host.slots["game-controller"]
-                .lock()
-                .unwrap()
-                .state()
-                .unwrap(),
-        )
-    };
-    let comparable_snapshot = |host: &GameHost| {
-        let (mut game, mut systems, events, script) = snapshot(host);
-        // Independently created worlds have different process-local lifetimes.
-        // Compare the stable ID each token belongs to, validating that binding first.
-        let normalize = |rows: &mut Value| {
-            for (id, row) in rows.as_object_mut().unwrap() {
-                if let Some(token) = row["lifetime"].as_u64() {
-                    let id = id.parse::<u64>().unwrap();
-                    assert_eq!(host.session.state().world.lifetime(id), Some(token));
-                    row["lifetime"] = json!(id);
-                }
-            }
-        };
-        normalize(&mut game["module_data"][module_engine_arpg::FRAME_KEY]["intentions"]);
-        normalize(systems.get_mut(&combat).unwrap());
-        (game, systems, events, script)
-    };
-    for host in [&mut full, &mut compact] {
-        host.services.set_enabled(false);
-        assert_eq!(step(host, 1. / 60.).unwrap(), 1);
-    }
-    let selective_source = format!(
-        "// module-engine-inputs: {{\"components\":[\"health\"]}}\n{}",
-        source.replace(
-            "fn update(ctx: &mut ScriptContext) {",
-            &format!(
-                "fn update(ctx: &mut ScriptContext) {{
-    assert!(!ctx.world_queries_available && ctx.objects.is_empty() && ctx.references.is_empty());
-    assert!(ctx.component_property({player}, \"actor\", \"team\").is_none());"
-            ),
-        ),
-    );
-    let compiler = ScriptCompiler::new(root.clone(), root.join(".work/game-scripts"));
-    let candidate = compiler.compile(&selective_source).unwrap();
-    assert!(
-        compiler
-            .compile(
-                "// module-engine-inputs: {\"typo\":true}\nfn update(_: &mut ScriptContext) {}"
-            )
-            .is_err()
-    );
-    compact
-        .apply_candidate("game-controller", candidate, false)
-        .unwrap();
-    assert_eq!(comparable_snapshot(&full), comparable_snapshot(&compact));
-
-    for host in [&mut full, &mut compact] {
-        assert_eq!(step(host, 1. / 60.).unwrap(), 1);
-        assert!(
-            host.session
-                .events()
-                .iter()
-                .any(|event| event.name == "input-parity")
-        );
-        assert!(snapshot(host).3["health"].as_f64().unwrap() > 0.);
-    }
-    assert_eq!(comparable_snapshot(&full), comparable_snapshot(&compact));
-
-    for host in [&mut full, &mut compact] {
-        let slot = host.slots["game-controller"].clone();
-        let missing = format!("Object {} does not exist", u64::MAX);
-        for (mode, dt, reason) in [
-            ("missing", 1. / 60., missing.as_str()),
-            ("forbidden", 0., "Project renderer command is not exposed"),
-        ] {
-            let mut state = slot.lock().unwrap().state().unwrap();
-            state["mode"] = json!(mode);
-            slot.lock().unwrap().migrate_state(state).unwrap();
-            let mut expected = snapshot(host);
-            // Events describe this step_budget call. A rejected tick publishes none.
-            expected.2.clear();
-            let error = step(host, dt).unwrap_err();
-            assert!(error.contains(reason), "{mode}: {error}");
-            assert_eq!(snapshot(host), expected);
-            assert!(slot.lock().unwrap().worker_process_id().unwrap().is_none());
-        }
-        let mut state = slot.lock().unwrap().state().unwrap();
-        state["mode"] = json!("ok");
-        slot.lock().unwrap().migrate_state(state).unwrap();
-        assert_eq!(step(host, 0.).unwrap(), 1);
-    }
-    assert_eq!(comparable_snapshot(&full), comparable_snapshot(&compact));
 }

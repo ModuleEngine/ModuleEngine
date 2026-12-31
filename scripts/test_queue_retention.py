@@ -147,94 +147,17 @@ class Retention(unittest.TestCase):
                          "unrecognized-cargo-layout"}.issubset(reasons))
         self.assertTrue(all(p.exists() for p in roots))
 
-    def worker_target(self):
-        parent = self.snap / "target"
-        worker = cargo(parent / "custom-workers")
-        key = "a" * 64
-        sdk = cargo(worker / "sdk-v3" / key[:16])
-        (sdk / "module-engine-sdk-cache.txt").write_bytes(
-            f"ModuleEngine SDK dependency cache v1\n{key}\n".encode())
-        save(sdk / "module-engine-sdk-outputs.json",
-             {"schema": 1, "sdk_key": key, "target": "\\\\?\\" + str(sdk)})
-        self.report["storage"]["build_directories"] = list(map(str, (parent, worker, sdk)))
-        return parent, sdk
-
-    def test_custom_only_private_target_is_retired_with_sdk_receipt(self):
-        parent, sdk = self.worker_target()
-        with patch.object(subprocess, "check_output", return_value=b""):
-            summary = self.finish()
-        self.assertEqual(summary["roots"], [str(parent)])
-        self.assertFalse(parent.exists())
-        retained = builds.read(Path(summary["manifest"]))["retained"]
-        self.assertIn(str(sdk / "module-engine-sdk-outputs.json"), retained)
-        self.assertIn(str(sdk / "release/deps/test.exe"), retained)
-
-    def dependency_only_target(self):
-        # After the Editor builds the SDK, Cargo can leave compiler metadata
-        # at the worker root and place all dependencies in the keyed child.
+    def test_retired_nested_build_namespace_and_parent_are_untouchable(self):
         parent = cargo(self.snap / "target")
-        worker = parent / "custom-workers"
-        worker.mkdir()
-        save(worker / ".rustc_info.json", {"rustc_fingerprint": 42, "outputs": {}, "successes": {}})
-        key = "f" * 64
-        sdk = cargo(worker / "sdk-v3" / key[:16])
-        prefix = "\\\\?\\"
-        pins = {prefix + str(p): builds.sha(p) for p in sdk.rglob("*") if p.is_file()}
-        save(sdk / "module-engine-sdk-outputs.json",
-             {"schema": 1, "sdk_key": key, "target": prefix + str(sdk), "files": pins})
-        (sdk / "module-engine-sdk-cache.txt").write_bytes(
-            f"ModuleEngine SDK dependency cache v1\n{key}\n".encode())
-        (sdk / "module-engine-sdk.lock").touch()
-        (sdk / "release/.cargo-lock").touch()
-        self.report["storage"]["build_directories"] = list(map(str, (parent, worker, sdk)))
-        return parent, sdk
-
-    def test_verified_dependency_only_worker_keeps_proof_and_binary(self):
-        parent, sdk = self.dependency_only_target()
+        old = cargo(parent / "custom-workers")
+        nested = cargo(old / "cache")
+        self.report["storage"]["build_directories"] = list(map(str, (parent, old, nested)))
         with patch.object(subprocess, "check_output", return_value=b""):
             summary = self.finish()
-        self.assertEqual(summary["state"], "retired")
-        self.assertEqual(summary["roots"], [str(parent)])
-        self.assertFalse(parent.exists())
-        receipt = builds.read(Path(summary["manifest"]))
-        with ZipFile(self.out / "retained-builds.zip") as z:
-            self.assertEqual(z.read(receipt["retained"][str(sdk / "release/deps/test.exe")]), b"test binary")
-        self.assertIn(str(sdk / "module-engine-sdk-outputs.json"), receipt["retained"])
-
-    def test_dependency_only_worker_requires_unchanged_outputs_in_the_owned_tree(self):
-        parent, sdk = self.dependency_only_target()
-        for path in [parent / "custom-workers/notes.txt", sdk / "release/deps/unlisted.exe",
-                     sdk / "release/.cargo-lock", sdk / "release/deps/test.exe"]:
-            with self.subTest(path=path.name):
-                original = path.read_bytes() if path.exists() else None
-                path.write_bytes(b"changed")
-                self.assertEqual(self.finish()["state"], "no-private-targets")
-                self.assertTrue(parent.exists())
-                if original is None:
-                    path.unlink()
-                else:
-                    path.write_bytes(original)
-        receipt = sdk / "module-engine-sdk-outputs.json"
-        data = builds.read(receipt)
-        for pins in [{}, {str(self.work / "foreign"): "a" * 64}]:
-            save(receipt, dict(data, files=pins))
-            self.assertEqual(self.finish()["state"], "no-private-targets")
-        self.assertTrue(parent.exists())
-
-    def test_invalid_worker_namespace_is_preserved_as_a_unit(self):
-        parent, sdk = self.worker_target()
-        marker = sdk / "module-engine-sdk-cache.txt"
-        correct = marker.read_bytes()
-        marker.write_bytes(correct.replace(b"a" * 64, b"a" * 16 + b"b" * 48))
-        self.assertEqual(self.finish()["state"], "no-private-targets")
-        marker.write_bytes(correct)
-        receipt = sdk / "module-engine-sdk-outputs.json"
-        data = builds.read(receipt)
-        save(receipt, dict(data, target=str(self.work / "another")))
-        self.assertEqual(self.finish()["state"], "no-private-targets")
-        save(receipt, data)
-        (sdk / "notes.txt").write_bytes(b"unrecognized")
-        self.assertEqual(self.finish()["state"], "no-private-targets")
+        self.assertEqual(summary["state"], "no-private-targets")
+        self.assertEqual({v["reason"] for v in summary["preserved"]},
+                         {"retired-build-namespace", "unrecognized-cargo-layout"})
+        self.assertEqual((nested / "release/deps/test.exe").read_bytes(), b"test binary")
         self.assertTrue(parent.exists())
 
     def test_tracked_file_below_snapshot_target(self):

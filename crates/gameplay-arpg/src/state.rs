@@ -337,11 +337,6 @@ fn capture_aim(input: &mut GameInput) {
         .unwrap_or_else(|| json!([0., 0., 0.]));
     input.action_values.insert("aim_world".into(), aim);
 }
-/// Preserve the established custom-script input packet at the package boundary.
-pub fn legacy_input(input: &GameInput) -> Value {
-    json!({"movement":input.movement(), "aim_world":input.aim_world(), "attack":input.attack(), "interact":input.interact(), "restart":input.restart})
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn input_adapters_preserve_edges_and_the_legacy_script_packet() {
+    fn input_adapters_preserve_edges_and_foreign_values() {
         let native = ArpgInput {
             movement: [0.5, -1.],
             aim_world: [3., 0., 7.],
@@ -458,11 +453,12 @@ mod tests {
             interact: true,
             restart: true,
         };
-        let expected = serde_json::to_value(&native).unwrap();
         let mut input = native.into_input();
         input.actions.insert("puzzle.use".into());
         input.values.insert("puzzle.value".into(), json!(42));
-        assert_eq!(legacy_input(&input), expected);
+        assert_eq!(input.movement(), [0.5, -1.]);
+        assert_eq!(input.aim_world(), [3., 0., 7.]);
+        assert!(input.attack() && input.interact() && input.restart);
         input.set_attack(false);
         input.set_interact(false);
         input.set_movement([1., 0.]);

@@ -6,7 +6,16 @@ fn main() {
         host, target,
         "MODULE_ENGINE_NATIVE_TARGET_REQUIRED: Player requires HOST=TARGET; remove a foreign build.target/CARGO_BUILD_TARGET"
     );
-    // Shared Cargo product collector uses the same proof keys for Custom/Player.
-    println!("cargo:rustc-env=MODULE_ENGINE_WORKER_BUILD_HOST={host}");
-    println!("cargo:rustc-env=MODULE_ENGINE_WORKER_BUILD_TARGET={target}");
+    // Independently exported Players must have the same bytes and package seal.
+    // Leave developer builds that request debug information alone.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+        && std::env::var("DEBUG").as_deref() == Ok("false")
+    {
+        println!("cargo:rustc-link-arg-bin=module-engine-player=/Brepro");
+        println!("cargo:rustc-link-arg-bin=module-engine-player=/DEBUG:NONE");
+    }
+    // Shared Cargo product collector verifies the native Player target.
+    println!("cargo:rustc-env=MODULE_ENGINE_PLAYER_BUILD_HOST={host}");
+    println!("cargo:rustc-env=MODULE_ENGINE_PLAYER_BUILD_TARGET={target}");
 }

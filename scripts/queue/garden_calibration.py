@@ -1,4 +1,4 @@
-"""Original R / instrumented R* calibration; pinned Windows queue use only.
+"""Frame-count R / gated I calibration on one reference Player; pinned Windows queue use only.
 
 Imports the existing launcher lazily so pure schedule/analysis tests need no
 Windows desktop. No activation, input, new capture, or baseline modification.
@@ -109,7 +109,7 @@ def main(out):
                    schedule=schedule(), max_player_windows=12, recording_sha256=stand.TAPE,
                    tick_interval=[61, 300], trials={}, completed=False, calibration_accepted=False,
                    original_R_modified=False, transfer_to_IA_accepted=False,
-                   scope="R/R* clean CPU producer/consumption and callback timing only; no images or OS scanout",
+                   scope="R/I clean CPU producer/consumption and callback timing only; no images or OS scanout",
                    unavailable=["OS-displayed FPS", "input-to-display latency", "per-tick full CPU cost", "GPU elapsed", "pixel parity"],
                    stop_on="Any launch, input/outcome, focus/visibility, coverage or tempo failure; no retries",
                    judgement="Existing Bench judge_metric on five run p50/p95/p99; missing, inconclusive or borderline blocks calibration")
@@ -121,7 +121,7 @@ def main(out):
         summary["judgement_result"] = verdict(summary["trials"], judge_metric)
         summary["completed"] = True
         summary["calibration_accepted"] = summary["judgement_result"]["accepted"]
-        stand.require(summary["calibration_accepted"], "R/R* timing calibration worse, missing, inconclusive or borderline")
+        stand.require(summary["calibration_accepted"], "R/I timing calibration worse, missing, inconclusive or borderline")
     except Exception as exc:
         summary["failure"] = str(exc)
         raise

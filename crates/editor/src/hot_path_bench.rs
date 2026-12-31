@@ -96,13 +96,7 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
     let world = game_host::world_kind(&document)?;
     let before_validation = module_engine_vulkan::validation_error_count();
     set_mute_audio(true);
-    let mut host = game_host::new_at(
-        document,
-        &fixture.output,
-        &fixture.backend,
-        Some(&fixture.backend),
-        world,
-    );
+    let mut host = game_host::new_at(document, &fixture.output, &fixture.backend, world);
     set_mute_audio(false);
     let host = host.as_mut().map_err(|error| error.to_string())?;
     host.set_frame_profiling(true);

@@ -724,7 +724,7 @@ struct Player {
     gpu_texture: GpuTexture,
     gpu_bridge: Option<Arc<GpuPresentationBridge>>,
     displayed_camera: Option<module_engine_core::Camera>,
-    displayed_settings: module_engine_core::ScriptSettingsSnapshot,
+    displayed_settings: module_engine_core::PlayerSettingsSnapshot,
     uploaded: Option<Arc<module_engine_core::Frame>>,
     pending_commands: VecDeque<WorkerCommand>,
     requested_viewport: Option<[u32; 2]>,
@@ -883,7 +883,7 @@ impl Player {
         held.action_values.clear();
         held.restart = false;
         // A contended tiny mailbox is retried on the next UI frame; it never
-        // locks the UI behind a running script, renderer or state query.
+        // locks the UI behind a running system, renderer or state query.
         let _ = self.worker.submit_input(held);
     }
 }
@@ -1360,15 +1360,15 @@ impl Player {
                     );
                 }
                 if let Some(snapshot) = &snapshot {
-                    let script_ui = crate::script_ui::draw_script_ui(
+                    let player_ui = crate::player_ui::draw_player_ui(
                         ui,
                         rect,
-                        &snapshot.script_ui,
+                        &snapshot.player_ui,
                         &snapshot.player_settings,
                         &self.displayed_settings,
                         // A failed image remains visible in the error overlay;
                         // a valid menu must still let the player restore a choice.
-                        snapshot.script_ui_error.as_deref(),
+                        snapshot.player_ui_error.as_deref(),
                     );
                     let aim = self.bindings.preview_aim(
                         presentation,
@@ -1399,7 +1399,7 @@ impl Player {
                             camera: self.displayed_camera.unwrap_or(snapshot.camera),
                             aim,
                             respect_editor_focus: false,
-                            world_enabled: new_frame && !script_ui.blocks_world,
+                            world_enabled: new_frame && !player_ui.blocks_world,
                         },
                         &status,
                     );
@@ -1407,8 +1407,8 @@ impl Player {
                         self.request_close(ui.ctx());
                     }
                     input = collected.input;
-                    input.actions.extend(script_ui.input.actions);
-                    input.action_values.extend(script_ui.input.action_values);
+                    input.actions.extend(player_ui.input.actions);
+                    input.action_values.extend(player_ui.input.action_values);
                     // Slow game code affects simulation speed, not window event
                     // handling. Show that distinction with the measured tick cost.
                     if snapshot.last_step_ms > FRAME_BUDGET_MS || snapshot.backlog_seconds > 0.05 {
@@ -1598,7 +1598,7 @@ struct NativeFrameSample {
 }
 
 // Keep only the diagnostic labels and identities in the distributed program.
-// The complete documents and the controller text belong to the tests below.
+// The complete native authored documents belong to the tests below.
 struct BenchmarkReference {
     name: &'static str,
     source: &'static str,
@@ -1608,17 +1608,15 @@ struct BenchmarkReference {
 const BENCHMARK_REFERENCES: [BenchmarkReference; 2] = [
     BenchmarkReference {
         name: "Two Arenas planar",
-        source: "c7839b1ecca71f97013725cf78d713957448abf8aac0b5fb2b9fa502f213bf3c",
-        game: "3ad363a9e871d3696a0434525250ebec328761d7b4365b7e30a26c154c68d4a5",
+        source: "af59890cab0870b40023cfacf5b1d93c18899869de2b7667bf63d91ff4bb30e5",
+        game: "4c3061be1af71640f8b028ff8bf17742d4a2a716d45b3893f2fe1730454b2cca",
     },
     BenchmarkReference {
         name: "Two Arenas Rapier",
-        source: "b6468cfd7b2d32f2e1d4df870f69f1629e4db054371ec9197bbc0dcde3fb11cf",
-        game: "6bd16a90ca45788c8ff6396915b6402518ebeb9a07c0cdd9208aa61b20b7407b",
+        source: "259cecc250afcdfdb8e54fef5d038dd2be82ac588a7dbd7c7339561593d5246f",
+        game: "0b87a8aeaeb13c65aab2bef55877bc1ea91f6d10de5d56b59b30fe74dc8faf1d",
     },
 ];
-const BENCHMARK_CONTROLLER: &str =
-    "b8eeb6f76b400a3ec0b68dd910140e9e4ffb13c3616c54647d44fe93a7c1ccd5";
 
 fn benchmark_hash(value: &impl serde::Serialize) -> Result<String, String> {
     let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
@@ -1634,7 +1632,7 @@ fn benchmark_game_hash(game: &module_engine_core::GameProject) -> Result<String,
 }
 
 /// Compare the accepted authored game with a pinned source reference. External assets,
-/// compiled workers and runtime state are outside this comparison.
+/// application binaries and runtime state are outside this comparison.
 fn project_evidence(
     document: &module_engine_core::GraphDocument,
 ) -> Result<serde_json::Value, String> {
@@ -1648,7 +1646,6 @@ fn project_evidence(
         .find(|r| Some(r.game) == game.as_deref());
     let reference = matched.unwrap_or(&BENCHMARK_REFERENCES[0]);
     let game_matches = matched.is_some();
-    let custom_matches = benchmark_hash(&document.custom_sources)? == BENCHMARK_CONTROLLER;
     let accepted = serde_json::to_vec(document).map_err(|error| error.to_string())?;
     Ok(serde_json::json!({
         "project_id":null,
@@ -1658,10 +1655,9 @@ fn project_evidence(
         "document_hash_scope":"serde JSON of accepted GraphDocument, before simulation",
         "reference_id":reference.name,
         "reference_sha256":reference.source,
-        "authored_game_matches_reference":game_matches && custom_matches,
+        "authored_game_matches_reference":game_matches,
         "game_matches_reference":game_matches,
-        "custom_sources_match_reference":custom_matches,
-        "comparison_scope":"Complete authored GameProject and Custom source text. Graph, assets, compiled worker and runtime state are outside this comparison.",
+        "comparison_scope":"Complete native authored GameProject. Graph, assets, application binary and runtime state are outside this comparison.",
         "whole_shipping_game_unmodified":null
     }))
 }
@@ -1684,10 +1680,6 @@ mod project_evidence_tests {
             assert_eq!(
                 benchmark_game_hash(doc.game.as_ref().unwrap()).unwrap(),
                 pin.game
-            );
-            assert_eq!(
-                benchmark_hash(&doc.custom_sources).unwrap(),
-                BENCHMARK_CONTROLLER
             );
             let evidence = project_evidence(&doc).unwrap();
             assert_eq!(evidence["reference_id"], pin.name);
@@ -1715,7 +1707,6 @@ mod project_evidence_tests {
             let evidence = project_evidence(&doc).unwrap();
             assert_eq!(evidence["reference_id"], "Two Arenas planar");
             assert_eq!(evidence["game_matches_reference"], false);
-            assert_eq!(evidence["custom_sources_match_reference"], true);
             assert_eq!(evidence["authored_game_matches_reference"], false);
         }
     }
@@ -1726,24 +1717,31 @@ mod project_evidence_tests {
             serde_json::from_str(benchmark_reference::PLANAR).unwrap();
         let current = module_engine_two_arenas::document(reference.clone());
         assert_eq!(reference.game, current.game);
-        assert_eq!(reference.custom_sources, current.custom_sources);
         let rapier: module_engine_core::GraphDocument =
             serde_json::from_str(benchmark_reference::RAPIER).unwrap();
         let current = module_engine_two_arenas::document_with_rapier(reference);
         assert_eq!(rapier.game, current.game);
-        assert_eq!(rapier.custom_sources, current.custom_sources);
         assert_eq!(
             project_evidence(&rapier).unwrap()["authored_game_matches_reference"],
             true
         );
         let mut changed = rapier.clone();
         changed
-            .custom_sources
-            .insert("game-controller".into(), "changed".into());
-        let evidence = project_evidence(&changed).unwrap();
-        assert_eq!(evidence["game_matches_reference"], true);
-        assert_eq!(evidence["custom_sources_match_reference"], false);
-        assert_eq!(evidence["authored_game_matches_reference"], false);
+            .game
+            .as_mut()
+            .unwrap()
+            .execution
+            .stages
+            .last_mut()
+            .unwrap()
+            .nodes
+            .last_mut()
+            .unwrap()
+            .params["cue"] = serde_json::json!("changed");
+        assert_eq!(
+            project_evidence(&changed).unwrap()["authored_game_matches_reference"],
+            false
+        );
     }
 
     #[test]
@@ -1803,14 +1801,9 @@ mod project_evidence_tests {
             project_evidence(&changed).unwrap()["authored_game_matches_reference"],
             false
         );
-        let mut script = stock.clone();
-        script
-            .custom_sources
-            .insert("unknown".into(), "fn main() {}".into());
-        assert_eq!(
-            project_evidence(&script).unwrap()["authored_game_matches_reference"],
-            false
-        );
+        let mut legacy = serde_json::to_value(&stock).unwrap();
+        legacy["custom_sources"] = serde_json::json!({"unknown":"fn main() {}"});
+        assert!(serde_json::from_value::<module_engine_core::GraphDocument>(legacy).is_err());
     }
 }
 
@@ -3844,7 +3837,6 @@ fn neutral_test_host() -> GameHost {
     let composition =
         CompositionContext::new(ModuleRegistry::builtin(), SystemRegistry::builtin()).unwrap();
     let mut document = demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     document.root.nodes.retain(|node| {
         matches!(
             node.id.as_str(),
@@ -3862,7 +3854,6 @@ fn neutral_test_host() -> GameHost {
         module_engine_project::EngineBlueprint {
             root: document.root.clone(),
             engine: document.engine.clone(),
-            custom_sources: document.custom_sources.clone(),
             shader_sources: document.shader_sources.clone(),
             default_execution: document.game.as_ref().unwrap().execution.clone(),
             available_modules: composition
@@ -3885,10 +3876,8 @@ fn neutral_test_host() -> GameHost {
         module_engine_host::HostOptions {
             asset_root: root,
             backend_root: None,
-            compile_root: None,
             render: module_engine_host::RenderMode::Graph,
             services: module_engine_host_services::HostServiceRegistry::new(),
-            script_runtimes: crate::script_runtime_registry().unwrap(),
             services_enabled: false,
         },
         None,

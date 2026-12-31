@@ -310,21 +310,13 @@ impl NativeEditorBenchmark {
         let mut identities = BTreeMap::new();
         if let Some(snapshot) = self.editor.game_workbench.game_snapshot() {
             identities.insert("game/worker".into(), snapshot.actor_id as usize);
-            for instance in &snapshot.custom {
-                identities.insert(
-                    format!("game/{}", instance.instance),
-                    instance.identity as usize,
-                );
-            }
         }
         for (name, host) in [
             ("game", &self.editor.game_workbench.host),
             ("scene", &self.editor.game_workbench.preview_host),
         ] {
             if let Some(host) = host {
-                for (id, slot) in &host.slots {
-                    identities.insert(format!("{name}/{id}"), Arc::as_ptr(slot) as usize);
-                }
+                identities.insert(name.into(), host.instance_id() as usize);
             }
         }
         identities
@@ -480,8 +472,7 @@ impl NativeEditorBenchmark {
             "total_ui_frames":self.total_ui_frames,"readiness":self.readiness(),
             "game_frame_evidence":"Completed worker snapshot contains real Game pixels and last_render_ms > 0; GameWorkbench uploads that snapshot without waiting for simulation",
             "pan_input_attempts":self.drag_attempts,"actual_pan_changes":self.graph_pan_changes,
-            "host_custom_slot_arc_identities_preserved":self.identities_preserved,
-            "custom_program_store":self.editor.game_workbench.program_store_stats(),
+            "host_identities_preserved":self.identities_preserved,
             "game_simulation_advanced_during_play_samples":simulation_advanced,
             "play_stop":{
                 "verified":stop_verified,
@@ -497,7 +488,7 @@ impl NativeEditorBenchmark {
                 "scope":"Native Editor invokes the same PlayPause and Stop command dispatcher as the toolbar; this does not verify external pointer clicks. Stop must release the old Game owner and prepare a new stopped worker at time zero."
             },
             "host_identity_slots":self.identities.as_ref().map(BTreeMap::len),
-            "host_identity_scope":"During stopped/play measurements, Game worker actor_id and opaque Custom slot Arc identities published by the worker, plus Scene Custom slot Arc identities; UI never locks a live Game Custom slot. The intentional final Stop releases the Game owner, so the new stopped worker must have a different actor_id.",
+            "host_identity_scope":"During stopped/play measurements, Game worker actor_id and native host identities; UI never locks a live Game. The intentional final Stop releases the Game owner, so the new stopped worker must have a different actor_id.",
             "layout":{"graph":GRAPH_PANE,"game":GAME_PANE,"scene":SCENE_PANE,"graph_width_ratio":0.56,"game_scene_split":0.5},
             "framebuffer_pixels_final":(self.physical_size)(),"monitor_pixels":self.monitor_pixels,
             "monitor_refresh_millihertz":self.refresh_millihertz,"vsync_requested":true,

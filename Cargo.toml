@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/native-ui", "crates/game-ui", "crates/engine-core", "crates/custom-rust", "crates/editor", "crates/editor-composition", "crates/render-vulkan", "crates/runtime-script", "crates/project-tools", "crates/engine-content", "crates/animation-gltf", "crates/animation-composition", "crates/animation-bone-sway", "crates/gameplay-arpg", "crates/example-two-arenas", "crates/project-puzzle", "crates/game-host", "crates/host-services", "crates/physics-rapier", "crates/physics-aabb", "crates/player", "crates/game-kit", "crates/project-g1"]
+members = ["crates/native-ui", "crates/game-ui", "crates/engine-core", "crates/editor", "crates/editor-composition", "crates/render-vulkan", "crates/jobs", "crates/project-tools", "crates/engine-content", "crates/animation-gltf", "crates/animation-composition", "crates/animation-bone-sway", "crates/gameplay-arpg", "crates/example-two-arenas", "crates/project-puzzle", "crates/game-host", "crates/host-services", "crates/physics-rapier", "crates/physics-aabb", "crates/player", "crates/game-kit", "crates/project-g1"]
 exclude = ["crates/vendor/egui-ash-renderer", "crates/vendor/rfd"]
 resolver = "3"
 
@@ -47,10 +47,6 @@ shared = [
     "assets/gpu/tonemap.hlsl",
     "engine-sdk.json",
 ]
-sdk-extra = [
-    "crates/engine-core/src/render_scene_update.rs",
-    "crates/engine-core/src/skin_pose.rs",
-]
 
 [workspace.metadata.moduleengine-native.packages]
 module-engine-animation-composition = [
@@ -64,6 +60,7 @@ module-engine-animation-gltf = [
 module-engine-arpg = [
     "src/components.rs",
     "src/events.rs",
+    "src/feedback.rs",
     "src/lib.rs",
     "src/manifest.rs",
     "src/presentation.rs",
@@ -110,21 +107,18 @@ module-engine-core = [
     "src/presentation.rs",
     "src/registry.rs",
     "src/render.rs",
+    "src/render_scene_update.rs",
     "src/runtime.rs",
     "src/scenes.rs",
-    "src/script_settings.rs",
+    "src/player_settings.rs",
     "src/settings.rs",
+    "src/skin_pose.rs",
     "src/system_access.rs",
     "src/systems.rs",
     "src/tick_data.rs",
     "src/tick_data_tests.rs",
     "src/world.rs",
     "tests/legacy_system.rs",
-]
-
-module-engine-custom = [
-    "src/command.rs",
-    "src/lib.rs",
 ]
 
 module-engine-editor = [
@@ -165,12 +159,12 @@ module-engine-editor = [
     "src/host.rs",
     "src/hot_path_bench.rs",
     "src/inspector_drafts.rs",
-    "src/layout.rs",
     "src/main.rs",
     "src/material_asset_ui.rs",
     "src/material_draft_capture.rs",
     "src/material_khronos_sha256.txt",
     "src/material_verification.rs",
+    "src/native_build.rs",
     "src/native_dialogs.rs",
     "src/native_windows.rs",
     "src/node_drafts.rs",
@@ -179,7 +173,6 @@ module-engine-editor = [
     "src/merge_workflow.rs",
     "src/panes.rs",
     "src/player.rs",
-    "src/player_settings_verification.rs",
     "src/post_effect_milestone.rs",
     "src/post_effect_packages.rs",
     "src/post_effect_verification.rs",
@@ -189,15 +182,12 @@ module-engine-editor = [
     "src/render_settings_ui.rs",
     "src/render_settings_verification.rs",
     "src/runtime_delivery.rs",
-    "src/scalar.rs",
     "src/scene_assets_verification.rs",
     "src/scene_sources.rs",
     "src/scene_tools.rs",
     "src/scene_view_ui.rs",
     "src/scene_workspace.rs",
-    "src/settings_verification.rs",
     "src/source_modules.rs",
-    "src/team_custom_consent.rs",
     "src/ui_capture.rs",
     "src/v050_capture.rs",
     "src/verification.rs",
@@ -290,6 +280,13 @@ module-engine-physics-rapier = [
     "src/verification.rs",
 ]
 
+module-engine-jobs = [
+    "src/cargo_build.rs",
+    "src/cleanup.rs",
+    "src/jobs.rs",
+    "src/lib.rs",
+]
+
 module-engine-player = [
     "build.rs",
     "examples/gpu_presentation_check.rs",
@@ -304,7 +301,7 @@ module-engine-player = [
     "src/package.rs",
     "src/persistence_check.rs",
     "src/presentations.rs",
-    "src/script_ui.rs",
+    "src/player_ui.rs",
     "src/settings_check.rs",
     "src/source_modules.rs",
     "src/ui.rs",
@@ -332,24 +329,6 @@ module-engine-project-puzzle = [
     "src/tests.rs",
     "src/ui.rs",
     "src/verification.rs",
-]
-
-module-engine-script = [
-    "src/cache_context.rs",
-    "src/cargo_build.rs",
-    "src/cleanup.rs",
-    "src/dep_info.rs",
-    "src/freshness.rs",
-    "src/freshness/audited_dependencies.rs",
-    "src/jobs.rs",
-    "src/lib.rs",
-    "src/native_tools.rs",
-    "src/persistent.rs",
-    "src/program_store.rs",
-    "src/reproducible.rs",
-    "src/runtime.rs",
-    "src/sdk_cache.rs",
-    "src/worker_stdio.rs",
 ]
 
 module-engine-two-arenas = [

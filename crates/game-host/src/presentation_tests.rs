@@ -1,4 +1,4 @@
-//! CPU presentation contracts plus an explicitly named real Custom-worker case.
+//! Native CPU/GPU presentation and transactional settings contracts.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -74,8 +74,18 @@ impl FrameRenderer for Recorder {
 struct Move;
 impl ExecutableSystem for Move {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+        if ctx.input.pressed("forge-preferences") {
+            ctx.events.push(GameEvent::new(
+                PLAYER_SETTINGS_WRITE_EVENT,
+                json!({"data":{"variants":{"edge-mode":"on"}}}),
+            ));
+        }
         if ctx.input.pressed("move") {
             ctx.game.world.transform_mut(1).unwrap().translation[0] += 1.;
+        }
+        if ctx.input.pressed("teleport") {
+            ctx.game.world.transform_mut(1).unwrap().translation[0] = 9.;
+            ctx.events.push(GameEvent::presentation_reset());
         }
         if ctx.input.pressed("respawn") {
             ctx.game.apply_commands(&[
@@ -100,7 +110,9 @@ impl ExecutableSystem for Move {
             ctx.events
                 .push(GameEvent::new("fixture.committed", json!({"keep":null})));
         }
-        if ctx.input.pressed("reject") {
+        if ctx.input.pressed("reject")
+            || ctx.input.values.get("fixture.reject") == Some(&json!(true))
+        {
             return Err("injected tick rejection".into());
         }
         if ctx.input.pressed("bad_material") {
@@ -125,7 +137,7 @@ fn input(actions: &[&str]) -> GameInput {
 fn host() -> (
     GameHost,
     Arc<Mutex<Draws>>,
-    module_engine_script::TestArtifactGuard,
+    module_engine_jobs::TestArtifactGuard,
 ) {
     host_with_pose(None)
 }
@@ -134,10 +146,10 @@ fn host_with_pose(
 ) -> (
     GameHost,
     Arc<Mutex<Draws>>,
-    module_engine_script::TestArtifactGuard,
+    module_engine_jobs::TestArtifactGuard,
 ) {
-    let temp = module_engine_script::TestArtifactGuard::new(&std::env::temp_dir(), "presentation")
-        .unwrap();
+    let temp =
+        module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "presentation").unwrap();
     let mut systems = SystemRegistry::builtin();
     systems
         .register(
@@ -173,7 +185,6 @@ fn host_with_pose(
     }
     let composition = CompositionContext::new(ModuleRegistry::builtin(), systems).unwrap();
     let mut document = demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     document
         .root
         .nodes
@@ -218,10 +229,8 @@ fn host_with_pose(
         HostOptions {
             asset_root: temp.path().into(),
             backend_root: None,
-            compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,
@@ -783,7 +792,7 @@ fn retained_busy_and_discard_preserve_accepted_ticket_and_one_shot_ownership() {
 pub(crate) fn gpu_host() -> (
     GameHost,
     Arc<Mutex<GpuDraws>>,
-    module_engine_script::TestArtifactGuard,
+    module_engine_jobs::TestArtifactGuard,
 ) {
     let (mut host, _, temp) = host();
     let draws = Arc::new(Mutex::new(GpuDraws::default()));
@@ -828,7 +837,7 @@ impl RendererAdapter for GpuSettingsAdapter {
 pub(crate) fn gpu_settings_host() -> (
     GameHost,
     Arc<Mutex<GpuDraws>>,
-    module_engine_script::TestArtifactGuard,
+    module_engine_jobs::TestArtifactGuard,
 ) {
     let (base, _, temp) = host();
     let mut composition = base.composition.clone();
@@ -895,10 +904,8 @@ pub(crate) fn gpu_settings_host() -> (
         HostOptions {
             asset_root: temp.path().into(),
             backend_root: None,
-            compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,
@@ -909,532 +916,11 @@ pub(crate) fn gpu_settings_host() -> (
     (host, draws, temp)
 }
 
-/// Exercise the production preference staging/full-adapter validator without
-/// compiling a Custom worker. This is not authored-document synchronization.
 pub(crate) fn request_gpu_setting(host: &mut GameHost, option: &str) -> Result<(), String> {
-    let document = host.accepted_document().clone();
-    let raw = host
-        .overrides
-        .lock()
-        .map_err(|_| "Fixture controls poisoned")?
-        .clone();
-    let mut state = host
-        .player_settings
-        .lock()
-        .map_err(|_| "Fixture preferences poisoned")?;
-    let (candidate, event) = state.stage_request(
-        &document,
-        host.session.state().time,
-        &raw,
-        &[ScriptSettingRequest {
-            setting: "edge-mode".into(),
-            option: option.into(),
-        }],
-        |controls| {
-            let route = host.composition.modules.render_route(&document)?;
-            host.composition
-                .modules
-                .renderer_adapter(&route.renderer.module)
-                .ok_or("Fixture adapter missing")?
-                .validate_controls(route.renderer, &document, controls)
-                .map_err(String::from)
-        },
-    )?;
-    assert!(
-        event.is_none(),
-        "This nonpersistent fixture must not emit a save request"
-    );
-    *state = candidate;
-    Ok(())
-}
-
-struct RejectSettingsTick(Arc<AtomicBool>);
-impl ExecutableSystem for RejectSettingsTick {
-    fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-        Ok(())
-    }
-    fn validate_tick(&mut self) -> Result<(), String> {
-        if self.0.load(Ordering::Acquire) {
-            Err("Injected later settings transaction rejection".into())
-        } else {
-            Ok(())
-        }
-    }
-}
-
-/// Actual compiled IPC, two independent instances of the same source and a
-/// source-registered final validator; the renderer is only a CPU lease marker.
-fn compiled_settings_host() -> (
-    GameHost,
-    Arc<AtomicBool>,
-    PathBuf,
-    module_engine_script::TestArtifactGuard,
-) {
-    struct ObservedRuntime {
-        rust: ScriptRuntimeRegistry,
-        preparations: Arc<std::sync::atomic::AtomicUsize>,
-    }
-    impl module_engine_script::ScriptRuntime for ObservedRuntime {
-        fn prepare(&self, input: ScriptInput<'_>) -> Result<CompiledScript, String> {
-            assert!(matches!(input, ScriptInput::Authored { .. }));
-            self.preparations.fetch_add(1, Ordering::Relaxed);
-            self.rust.resolve()?.prepare(input)
-        }
-    }
-
-    let (base, _, temp) = gpu_settings_host();
-    let mut composition = base.composition.clone();
-    module_engine_script::install_rust_system(&mut composition.systems).unwrap();
-    const ALIAS: &str = "fixture.script_update";
-    let mut module = composition
-        .modules
-        .descriptor("custom.rust.update")
-        .unwrap()
-        .clone();
-    module.id = ALIAS.into();
-    composition.modules.register_module(module).unwrap();
-    let mut system = composition
-        .systems
-        .descriptor("custom.rust.update")
-        .unwrap()
-        .clone();
-    system.id = ALIAS.into();
-    composition
-        .systems
-        .register(system, |_| {
-            Err("Custom needs a Host-bound compiled instance".into())
-        })
-        .unwrap();
-    let reject = Arc::new(AtomicBool::new(false));
-    let final_reject = reject.clone();
-    composition
-        .systems
-        .register(
-            SystemDescriptor {
-                id: "fixture.reject_settings".into(),
-                state_schema: "fixture.reject_settings/1".into(),
-                components: vec![],
-                ports: vec![],
-                requires: vec![],
-            },
-            move |_| Ok(Box::new(RejectSettingsTick(final_reject.clone()))),
-        )
-        .unwrap();
-    // Rebuild the merged catalog after installing test systems. Strict activity
-    // and lock capture consult the root module catalog, not only system factories.
-    let composition = CompositionContext::new(composition.modules, composition.systems).unwrap();
-    let mut document = base.accepted_document().clone();
-    document.engine.initialized = true;
-    document.project.rules.push(VariantRule {
-        group: "edge-mode".into(),
-        variant: "on".into(),
-        condition: RuleCondition::Time {
-            op: Comparison::GreaterOrEqual,
-            value: 0.,
-        },
-    });
-    let game = document.game.as_mut().unwrap();
-    game.player_preferences = Some(PlayerPreferencesConfig {
-        namespace: "org.moduleengine.fixture.custom-settings".into(),
-    });
-    game.execution = ExecutionGraph {
-        resources: [
-            ("world", "GameWorld", Value::Null),
-            ("input", "GameInput", Value::Null),
-            ("events", "GameEvents", json!([])),
-        ]
-        .into_iter()
-        .map(|(name, data_type, initial)| SystemResource {
-            name: name.into(),
-            data_type: data_type.into(),
-            external: true,
-            initial,
-        })
-        .collect(),
-        stages: vec![SystemStage {
-            name: "Custom preference transaction".into(),
-            nodes: vec![
-                SystemNode {
-                    id: "menu-a".into(),
-                    module: "custom.rust.update".into(),
-                    params: json!({"source_id":"shared-menu"}),
-                    bindings: BTreeMap::from([
-                        ("world".into(), "world".into()),
-                        ("input".into(), "input".into()),
-                        ("events".into(), "events".into()),
-                    ]),
-                    after: vec![],
-                },
-                SystemNode {
-                    id: "menu-b".into(),
-                    module: ALIAS.into(),
-                    params: json!({"source_id":"shared-menu"}),
-                    bindings: BTreeMap::from([
-                        ("world".into(), "world".into()),
-                        ("input".into(), "input".into()),
-                        ("events".into(), "events".into()),
-                    ]),
-                    after: vec!["menu-a".into()],
-                },
-                SystemNode {
-                    id: "reject".into(),
-                    module: "fixture.reject_settings".into(),
-                    params: json!({}),
-                    bindings: BTreeMap::new(),
-                    after: vec!["menu-b".into()],
-                },
-            ],
-        }],
-    };
-    document.custom_sources.insert("shared-menu".into(),r#"// module-engine-state: {"schema":"settings.ipc.v1","initial":{"ticks":0,"last":"","label":""}}
-use module_engine_core::{ScriptUiItem, ScriptUiPanel};
-fn update(ctx: &mut ScriptContext) {
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
-    // This legacy raw command and the authored condition both demand On.
-    if ctx.setting("edge-mode").is_some() {
-        ctx.enable_render_pass("edge", true);
-    }
-    // Hidden test input models an untrusted/stale worker packet; no visible
-    // menu item or delivered sample offers this deliberately invalid action.
-    if let Some(packet) = ctx.ui_action("forged-choice").cloned() {
-        ctx.setting_requests.push(serde_json::from_value(packet).unwrap());
-        ctx.state["last"] = serde_json::json!("forged");
-    }
-    if ctx.setting("edge-mode").is_none() { return; }
-    if let Some(option) = ctx.ui_action("choice").and_then(|value| value.as_str()).map(str::to_owned) {
-        let label = ctx.setting("edge-mode").unwrap().options.iter()
-            .find(|allowed| allowed.id == option).unwrap().label.clone();
-        ctx.request_setting("edge-mode", &option).unwrap();
-        ctx.state["last"] = serde_json::json!(option);
-        ctx.state["label"] = serde_json::json!(label);
-    }
-    ctx.script_ui.push(ScriptUiPanel {
-        id: "menu".into(), title: "Author menu".into(), position: [16., 16.], width: 240.,
-        items: vec![ScriptUiItem::Text {text: format!("Tick {}", ctx.state["ticks"])},
-            ScriptUiItem::Choice {id:"choice".into(),label:"Edges".into(),setting:"edge-mode".into()}],
-    });
-}
-"#.into());
-    composition
-        .capture_lock(
-            &document,
-            ProfileIdentity::from_payload("fixture.compiled-settings", "1", &json!({})).unwrap(),
-            Some(SdkIdentity::current()),
-        )
-        .unwrap()
-        .apply_to(&mut document);
-    let profile = temp.path().join("profile");
-    let mut services = HostServiceRegistry::new();
-    module_engine_host_services::install_persistence_at(&mut services, profile.clone()).unwrap();
-    assert!(!profile.exists(), "Registering a service must do no IO");
-    let root = super::test_support::workspace_root();
-    let mut script_runtimes = ScriptRuntimeRegistry::default();
-    let mut manifest =
-        ModuleManifest::native("fixture.observed_runtime", "9.2", CapabilityOwner::Engine);
-    manifest.provides.push(
-        module_engine_script::SCRIPT_RUNTIME_CONTRACT
-            .parse()
-            .unwrap(),
-    );
-    let preparations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    script_runtimes
-        .register(
-            &manifest,
-            ObservedRuntime {
-                rust: super::test_support::rust_runtime_registry(),
-                preparations: preparations.clone(),
-            },
-        )
-        .unwrap();
-    let host = GameHost::build(
-        document,
-        composition,
-        HostOptions {
-            asset_root: temp.path().into(),
-            backend_root: Some(root.clone()),
-            compile_root: Some(root),
-            render: RenderMode::Graph,
-            services,
-            script_runtimes,
-            services_enabled: true,
-        },
-        None,
-    )
-    .unwrap();
-    assert_eq!(preparations.load(Ordering::Relaxed), 1);
-    (host, reject, profile, temp)
-}
-
-fn menu_choice(instance: &str, option: &str) -> GameInput {
-    let key = script_ui_action_key(instance, "choice");
-    GameInput {
-        actions: BTreeSet::from([key.clone()]),
-        action_values: BTreeMap::from([(key, json!(option))]),
-        ..Default::default()
-    }
-}
-fn preference_files(profile: &Path) -> Vec<PathBuf> {
-    let mut root = std::fs::read_dir(profile).unwrap();
-    let namespace = root.next().unwrap().unwrap();
-    assert!(namespace.file_type().unwrap().is_dir());
-    assert!(root.next().is_none(), "Unexpected profile entry");
-    std::fs::read_dir(namespace.path())
-        .unwrap()
-        .map(|entry| {
-            let entry = entry.unwrap();
-            assert!(entry.file_type().unwrap().is_file());
-            entry.path()
-        })
-        .collect()
-}
-
-fn preference_save(profile: &Path) -> PathBuf {
-    let files = preference_files(profile)
-        .into_iter()
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        files.len(),
-        1,
-        "The isolated test profile owns exactly one preference save"
-    );
-    files[0].clone()
-}
-
-#[test]
-#[ignore = "Actual native Custom compilation and IPC; run sequentially"]
-fn compiled_settings_menu_scopes_instances_and_local_choice_overrides_rules_and_raw_controls() {
-    module_engine_script::requires_offline_sdk!();
-    let (mut host, _, profile, _temp) = compiled_settings_host();
-    let authored = host.accepted_document().clone();
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    assert_eq!(
-        host.player_settings_snapshot().unwrap()["edge-mode"]
-            .selected
-            .as_deref(),
-        Some("on")
-    );
-    // Opening the requested slot acquires the lease before loading. Running
-    // the default rule must not publish a preference or leave a staging file.
-    let diagnostics = host.player_preferences_diagnostics();
-    let storage = &diagnostics["persistence.json"];
-    assert_eq!(storage["slot"], "player-settings");
-    assert_eq!(storage["loaded"], false);
-    assert_eq!(storage["requests"], 0);
-    assert_eq!(storage["writes"], 0);
-    let files = preference_files(&profile);
-    assert_eq!(files.len(), 1, "Unexpected files before a choice");
-    let lease = &files[0];
-    assert_eq!(lease.extension().unwrap(), "lock");
-    assert_eq!(std::fs::metadata(lease).unwrap().len(), 0);
-    host.step_budget(1. / 60., &menu_choice("menu-a", "off"), 1)
-        .unwrap();
-    let selected = host.player_settings_snapshot().unwrap();
-    assert_eq!(selected["edge-mode"].selected.as_deref(), Some("off"));
-    assert_eq!(selected["edge-mode"].source, "local");
-    assert!(selected["edge-mode"].persistence.saved);
-    assert!(host.overrides.lock().unwrap().enabled["edge"]);
-    assert!(
-        !host
-            .effective_controls(&host.overrides.lock().unwrap())
-            .unwrap()
-            .enabled["edge"]
-    );
-    let a = host.slots["menu-a"].lock().unwrap().state().unwrap();
-    let b = host.slots["menu-b"].lock().unwrap().state().unwrap();
-    assert_eq!(a["last"], json!("off"));
-    assert_eq!(a["label"], json!("Sharp"));
-    assert_eq!(b["last"], json!(""));
-    assert_eq!(b["label"], json!(""));
-    assert_eq!(a["ticks"], json!(2));
-    assert_eq!(b["ticks"], json!(2));
-    let menus = host.script_ui_snapshot().unwrap();
-    assert_eq!(menus.len(), 2);
-    assert_eq!(menus["menu-a"][0].id, menus["menu-b"][0].id);
-    let file = preference_save(&profile);
-    assert_eq!(&file.with_extension("json.lock"), lease);
-    let saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(saved["data"]["variants"]["edge-mode"], json!("off"));
-    assert_eq!(
-        host.player_preferences_diagnostics()["persistence.json"]["writes"],
-        json!(1)
-    );
-    assert_eq!(host.accepted_document(), &authored);
-    let options = host.options.clone();
-    let composition = host.composition.clone();
-    drop(host);
-    let reopened = GameHost::build(authored, composition, options, None).unwrap();
-    let resumed = &reopened.player_settings_snapshot().unwrap()["edge-mode"];
-    assert_eq!(resumed.selected.as_deref(), Some("off"));
-    assert_eq!(resumed.source, "local");
-    assert!(resumed.persistence.saved);
-    assert_eq!(
-        reopened.player_preferences_diagnostics()["persistence.json"]["writes"],
-        0
-    );
-}
-
-#[test]
-#[ignore = "Actual native Custom compilation and IPC; run sequentially"]
-fn compiled_settings_later_rejection_rolls_back_preferences_menus_worker_states_and_save() {
-    module_engine_script::requires_offline_sdk!();
-    let (mut host, reject, profile, _temp) = compiled_settings_host();
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    host.step_budget(1. / 60., &menu_choice("menu-a", "off"), 1)
-        .unwrap();
-    let file = preference_save(&profile);
-    let bytes = std::fs::read(&file).unwrap();
-    let world = host.session.state().clone();
-    let settings = host.player_settings_snapshot().unwrap();
-    let menus = host.script_ui_snapshot().unwrap();
-    let a = host.slots["menu-a"].lock().unwrap().state().unwrap();
-    let b = host.slots["menu-b"].lock().unwrap().state().unwrap();
-    let raw = host.overrides.lock().unwrap().clone();
-    reject.store(true, Ordering::Release);
-    assert!(
-        host.step_budget(1. / 60., &menu_choice("menu-a", "on"), 1)
-            .is_err()
-    );
-    assert_eq!(host.session.state(), &world);
-    assert_eq!(host.player_settings_snapshot().unwrap(), settings);
-    assert_eq!(host.script_ui_snapshot().unwrap(), menus);
-    assert_eq!(host.slots["menu-a"].lock().unwrap().state().unwrap(), a);
-    assert_eq!(host.slots["menu-b"].lock().unwrap().state().unwrap(), b);
-    assert_eq!(*host.overrides.lock().unwrap(), raw);
-    assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    assert_eq!(
-        host.player_preferences_diagnostics()["persistence.json"]["writes"],
-        json!(1)
-    );
-    reject.store(false, Ordering::Release);
-    assert_eq!(
-        host.step_budget(0., &menu_choice("menu-a", "on"), 1)
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        host.player_settings_snapshot().unwrap()["edge-mode"]
-            .selected
-            .as_deref(),
-        Some("on")
-    );
-    assert_eq!(
-        host.slots["menu-a"].lock().unwrap().state().unwrap()["ticks"],
-        json!(3)
-    );
-    let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(saved["data"]["variants"]["edge-mode"], json!("on"));
-    assert_eq!(
-        host.player_preferences_diagnostics()["persistence.json"]["writes"],
-        json!(2)
-    );
-    drop(host);
-}
-
-#[test]
-#[ignore = "Actual native Custom compilation and IPC; run sequentially"]
-fn compiled_settings_invalid_and_stale_requests_preserve_last_good_and_removed_binding_hides() {
-    module_engine_script::requires_offline_sdk!();
-    let (mut host, _, profile, _temp) = compiled_settings_host();
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    host.step_budget(1. / 60., &menu_choice("menu-a", "off"), 1)
-        .unwrap();
-    let file = preference_save(&profile);
-    let bytes = std::fs::read(&file).unwrap();
-    let a = host.slots["menu-a"].lock().unwrap().state().unwrap();
-    let menu = host.script_ui_snapshot().unwrap()["menu-a"].clone();
-    let forged = |setting: &str, option: &str| {
-        let key = script_ui_action_key("menu-a", "forged-choice");
-        GameInput {
-            actions: BTreeSet::from([key.clone()]),
-            action_values: BTreeMap::from([(key, json!({"setting":setting,"option":option}))]),
-            ..Default::default()
-        }
-    };
-    assert_eq!(
-        host.step_budget(1. / 60., &forged("edge-mode", "missing"), 1)
-            .unwrap(),
-        1
-    );
-    let settings = host.player_settings_snapshot().unwrap();
-    assert_eq!(settings["edge-mode"].selected.as_deref(), Some("off"));
-    assert!(
-        settings["edge-mode"]
-            .rejection
-            .as_deref()
-            .unwrap()
-            .contains("unavailable")
-    );
-    assert!(settings["edge-mode"].persistence.saved);
-    assert_eq!(host.slots["menu-a"].lock().unwrap().state().unwrap(), a);
-    assert_eq!(host.script_ui_snapshot().unwrap()["menu-a"], menu);
-    assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    assert_eq!(
-        host.player_preferences_diagnostics()["persistence.json"]["writes"],
-        json!(1)
-    );
-
-    let mut document = host.accepted_document().clone();
-    document
-        .engine
-        .exposure
-        .variants
-        .get_mut("edge-mode")
-        .unwrap()
-        .options
-        .remove("off");
-    host.sync_document(&document).unwrap();
-    let current = host.player_settings_snapshot().unwrap();
-    assert_eq!(current["edge-mode"].selected.as_deref(), Some("on"));
-    assert_eq!(current["edge-mode"].options.len(), 1);
-    assert_eq!(current["edge-mode"].options[0].id, "on");
-    assert_eq!(
-        host.step_budget(1. / 60., &forged("edge-mode", "off"), 1)
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        host.player_settings_snapshot().unwrap()["edge-mode"]
-            .selected
-            .as_deref(),
-        Some("on")
-    );
-    assert_eq!(std::fs::read(&file).unwrap(), bytes);
-
-    document.engine.exposure.variants.remove("edge-mode");
-    document.project.variants.remove("edge-mode");
-    document
-        .project
-        .rules
-        .retain(|rule| rule.group != "edge-mode");
-    host.sync_document(&document).unwrap();
-    assert!(host.player_settings_snapshot().unwrap().is_empty());
-    assert!(
-        host.script_ui_snapshot()
-            .unwrap()
-            .values()
-            .flatten()
-            .flat_map(|panel| &panel.items)
-            .all(|item| !matches!(item, ScriptUiItem::Choice { .. }))
-    );
-    assert_eq!(
-        host.step_budget(1. / 60., &forged("edge-mode", "on"), 1)
-            .unwrap(),
-        1
-    );
-    assert!(host.player_settings.lock().unwrap().rejection["edge-mode"].contains("unavailable"));
-    assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    assert_eq!(
-        host.player_preferences_diagnostics()["persistence.json"]["writes"],
-        json!(1)
-    );
-    drop(host);
+    host.request_player_settings(&[PlayerSettingRequest {
+        setting: "edge-mode".into(),
+        option: option.into(),
+    }])
 }
 
 fn completed_evaluation(host: &GameHost) -> Value {
@@ -2226,7 +1712,6 @@ fn follow_contribution() -> GameContribution {
         initial_camera: |_| Camera::default(),
         follow_target: |state| Some(state.world.object(1).unwrap().transform.translation),
         decorate_snapshot: |_, _| {},
-        script_input: |_| Value::Null,
         validate_event: |_| Ok(()),
         validate_state: |_| Ok(()),
         service_requests: |_| Ok(vec![]),
@@ -2367,113 +1852,40 @@ fn respawn_same_id_and_actual_same_scene_transition_never_blend_unrelated_lifeti
 }
 
 #[test]
-fn compiled_custom_string_reset_snaps_only_committed_teleport_and_rejection_keeps_history() {
-    module_engine_script::requires_offline_sdk!();
-    // Keep the real compiler/IPC fixture and construct the host with a CPU
-    // renderer before installing the Recorder used by the assertions.
-    let root = super::test_support::workspace_root();
-    let mut document = super::test_support::demo_document();
-    let renderer = document
-        .root
-        .nodes
-        .iter_mut()
-        .find(|node| node.id == "renderer")
-        .unwrap();
-    renderer.module = "render.software3d".into();
-    renderer.subgraph = Some(Box::new(module_engine_core::software3d_graph()));
-    document.engine.exposure = Default::default();
-    document.custom_sources.insert(
-        "game-controller".into(),
-        r#"// module-engine-state: {"schema":"presentation.reset.v1","initial":{"mode":"move","ticks":0}}
-fn update(ctx: &mut ScriptContext) {
-    let mode = ctx.state["mode"].as_str().unwrap_or("move").to_owned();
-    let position = ctx.object(1).unwrap().transform.translation;
-    if mode == "move" {
-        ctx.set_position(1, [position[0] + 1.0, position[1], position[2]]);
-    } else {
-        ctx.set_position(1, [9.0, position[1], position[2]]);
-        ctx.emit_event(serde_json::json!("PresentationReset"));
-        if mode == "reject" {
-            ctx.set_position(999999, [0.0, 0.0, 0.0]);
-        }
-    }
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
-}
-"#
-        .into(),
-    );
-    let mut host =
-        super::test_support::new_host(document, &root, Some(&root), WorldKind::Objects).unwrap();
-    host.services.set_enabled(false);
-    let draws = Arc::new(Mutex::new(Draws::default()));
-    host.renderer = Some(Box::new(Recorder(draws.clone())));
-    let original_x = host
-        .session
-        .state()
-        .world
-        .object(1)
-        .unwrap()
-        .transform
-        .translation[0];
-    host.step_budget(1. / 60., &GameInput::default(), 1)
-        .unwrap();
-    let first = host.try_render_interpolated(160, 90, 0.5).unwrap().unwrap();
-    let current_x = host
-        .session
-        .state()
-        .world
-        .object(1)
-        .unwrap()
-        .transform
-        .translation[0];
-    assert!((current_x - original_x - 1.).abs() < 1e-5);
-    assert_eq!(first.provenance.alpha, 0.5);
-    let generation = host.presentation_generation;
+fn native_teleport_reset_commits_once_and_rejection_preserves_history() {
+    let (mut host, draws, _root) = host();
+    host.step_budget(1. / 60., &input(&["move"]), 1).unwrap();
+    let frame = host.try_render_interpolated(80, 45, 0.5).unwrap().unwrap();
+    assert_eq!(frame.provenance.alpha, 0.5);
+    let state = serde_json::to_value(host.session.state()).unwrap();
     let previous = host.presentation_previous.clone();
     let current = host.presentation_current.clone();
-    let state = serde_json::to_value(host.session.state()).unwrap();
+    let generation = host.presentation_generation;
     let rendered = draws.lock().unwrap().snapshots.len();
-    let slot = host.slots["game-controller"].clone();
-    slot.lock()
-        .unwrap()
-        .migrate_state(json!({"mode":"reject","ticks":1}))
-        .unwrap();
-    assert!(
-        host.step_budget(1. / 60., &GameInput::default(), 1)
-            .is_err()
-    );
+    let mut rejected = input(&["teleport"]);
+    rejected.values.insert("fixture.reject".into(), json!(true));
+    assert!(host.step_budget(1. / 60., &rejected, 1).is_err());
     assert_eq!(serde_json::to_value(host.session.state()).unwrap(), state);
     assert_eq!(host.presentation_generation, generation);
     assert!(host.presentation_previous == previous);
     assert!(host.presentation_current == current);
-    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], json!(1));
-    assert!(
-        host.try_render_interpolated(160, 90, 0.5)
-            .unwrap()
-            .is_none()
-    );
+    assert!(host.try_render_interpolated(80, 45, 0.5).unwrap().is_none());
     assert_eq!(draws.lock().unwrap().snapshots.len(), rendered);
-
-    slot.lock()
-        .unwrap()
-        .migrate_state(json!({"mode":"teleport","ticks":1}))
-        .unwrap();
-    // The rejected tick retained its accumulator; retry it without adding time.
-    assert_eq!(host.step_budget(0., &GameInput::default(), 1).unwrap(), 1);
+    assert_eq!(host.step_budget(0., &input(&["teleport"]), 1).unwrap(), 1);
     assert_eq!(
         host.session
             .events()
             .iter()
-            .filter(|event| event.name == PRESENTATION_RESET_EVENT && event.payload.is_null())
+            .filter(|e| e.name == PRESENTATION_RESET_EVENT)
             .count(),
         1
     );
-    let reset = host.try_render_interpolated(160, 90, 0.1).unwrap().unwrap();
-    assert_ne!(reset.provenance.generation, generation);
-    assert_eq!(reset.provenance.alpha, 1.);
+    let frame = host.try_render_interpolated(80, 45, 0.1).unwrap().unwrap();
+    assert_ne!(frame.provenance.generation, generation);
+    assert_eq!(frame.provenance.alpha, 1.);
     assert_eq!(
-        reset.provenance.previous_tick,
-        reset.provenance.current_tick
+        frame.provenance.previous_tick,
+        frame.provenance.current_tick
     );
     assert_eq!(
         host.session
@@ -2485,13 +1897,175 @@ fn update(ctx: &mut ScriptContext) {
             .translation[0],
         9.
     );
-    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], json!(2));
-    let tick = host.session.state().tick;
+    assert!(host.try_render_interpolated(80, 45, 0.9).unwrap().is_none());
+}
+
+#[test]
+fn native_menu_validates_owner_and_description_without_replacing_last_good() {
+    let (mut host, _, _root) = gpu_settings_host();
+    let panels = vec![PlayerUiPanel {
+        id: "native-menu".into(),
+        title: "Settings".into(),
+        position: [0., 0.],
+        width: 220.,
+        items: vec![PlayerUiItem::Choice {
+            id: "edge".into(),
+            label: "Edges".into(),
+            setting: "edge-mode".into(),
+        }],
+    }];
+    host.set_player_menu("move", panels.clone()).unwrap();
+    let accepted = host.player_ui_snapshot().unwrap();
+    assert_eq!(accepted["move"], panels);
     assert!(
-        host.try_render_interpolated(160, 90, 0.9)
-            .unwrap()
-            .is_none()
+        host.set_player_menu("missing-owner", panels.clone())
+            .is_err()
     );
+    let mut invalid = panels.clone();
+    let duplicate = invalid[0].items[0].clone();
+    invalid[0].items.push(duplicate);
+    assert!(host.set_player_menu("move", invalid).is_err());
+    assert_eq!(host.player_ui_snapshot().unwrap(), accepted);
+    host.request_player_settings(&[PlayerSettingRequest {
+        setting: "edge-mode".into(),
+        option: "off".into(),
+    }])
+    .unwrap();
+    assert_eq!(
+        host.player_settings_snapshot().unwrap()["edge-mode"]
+            .selected
+            .as_deref(),
+        Some("off")
+    );
+    assert!(
+        host.request_player_settings(&[PlayerSettingRequest {
+            setting: "edge-mode".into(),
+            option: "absent".into()
+        }])
+        .is_err()
+    );
+    assert_eq!(
+        host.player_settings_snapshot().unwrap()["edge-mode"]
+            .selected
+            .as_deref(),
+        Some("off")
+    );
+    assert_eq!(host.player_ui_snapshot().unwrap(), accepted);
+}
+
+#[test]
+fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences() {
+    fn saved_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn visit(root: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in std::fs::read_dir(root).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, out);
+                } else if path
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+                {
+                    out.insert(path.clone(), std::fs::read(path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        if root.exists() {
+            visit(root, &mut out);
+        }
+        out
+    }
+    let (base, _, root) = gpu_settings_host();
+    let mut document = base.accepted_document().clone();
+    document.game.as_mut().unwrap().player_preferences = Some(PlayerPreferencesConfig {
+        namespace: "fixture.native-menu".into(),
+    });
+    let composition = base.composition.clone();
+    composition
+        .capture_lock(
+            &document,
+            ProfileIdentity::from_payload("fixture.native-menu", "1", &json!({})).unwrap(),
+            Some(SdkIdentity::current()),
+        )
+        .unwrap()
+        .apply_to(&mut document);
+    let mut options = base.options.clone();
+    options.services_enabled = true;
+    let profile = root.path().join("profile");
+    module_engine_host_services::install_persistence_at(&mut options.services, profile.clone())
+        .unwrap();
+    drop(base);
+    let mut host = GameHost::build(document, composition, options, None).unwrap();
+    host.set_player_menu(
+        "move",
+        vec![PlayerUiPanel {
+            id: "prefs".into(),
+            title: "Preferences".into(),
+            position: [0., 0.],
+            width: 220.,
+            items: vec![PlayerUiItem::Choice {
+                id: "edges".into(),
+                label: "Edges".into(),
+                setting: "edge-mode".into(),
+            }],
+        }],
+    )
+    .unwrap();
+    host.request_player_settings(&[PlayerSettingRequest {
+        setting: "edge-mode".into(),
+        option: "off".into(),
+    }])
+    .unwrap();
+    let saved = saved_files(&profile);
+    assert!(!saved.is_empty());
+    let identity = host.instance_id();
+    host.step_budget(1. / 60., &input(&["forge-preferences"]), 1)
+        .unwrap();
+    assert_eq!(
+        saved_files(&profile),
+        saved,
+        "Gameplay cannot forge a preference publication"
+    );
+    assert_eq!(
+        host.player_settings_snapshot().unwrap()["edge-mode"]
+            .selected
+            .as_deref(),
+        Some("off")
+    );
+    let key = player_ui_action_key("move", "edges");
+    let mut choice = GameInput::default();
+    choice.values.insert("fixture.reject".into(), json!(true));
+    choice.actions.insert(key.clone());
+    choice.action_values.insert(key.clone(), json!("on"));
+    let tick = host.session.state().tick;
+    assert!(host.step_budget(1. / 60., &choice, 1).is_err());
     assert_eq!(host.session.state().tick, tick);
-    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], json!(2));
+    assert_eq!(saved_files(&profile), saved);
+    assert_eq!(
+        host.player_settings_snapshot().unwrap()["edge-mode"]
+            .selected
+            .as_deref(),
+        Some("off")
+    );
+    choice.values.remove("fixture.reject");
+    assert_eq!(host.step_budget(0., &choice, 1).unwrap(), 1);
+    assert_eq!(
+        host.player_settings_snapshot().unwrap()["edge-mode"]
+            .selected
+            .as_deref(),
+        Some("on")
+    );
+    assert_ne!(saved_files(&profile), saved);
+    assert_eq!(host.instance_id(), identity);
+    let accepted = saved_files(&profile);
+    let mut forged = GameInput::default();
+    let forged_key = player_ui_action_key("unrelated", "edges");
+    forged.actions.insert(forged_key.clone());
+    forged.action_values.insert(forged_key, json!("off"));
+    host.step_budget(1. / 60., &forged, 1).unwrap();
+    assert_eq!(
+        saved_files(&profile),
+        accepted,
+        "Unrelated owner actions have no implicit effect"
+    );
 }

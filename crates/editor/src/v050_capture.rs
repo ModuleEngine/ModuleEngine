@@ -81,7 +81,7 @@ impl Editor {
             return;
         };
         if !capture.done {
-            let flags = json!({"json":self.json_dirty,"material":self.assets.has_material_drafts(),"module_tool":self.has_non_material_tool_drafts(),"node":self.node_drafts.has_pending(),"inspector":self.game_workbench.has_inspector_drafts(),"gameplay":self.game_workbench.has_graph_draft(),"document_differs_saved":self.document!=self.workflow.saved,"engine_permission":self.can_author_engine(),"custom_permission_prompt":self.workflow.review_custom_permission,"playing":self.playing});
+            let flags = json!({"json":self.json_dirty,"material":self.assets.has_material_drafts(),"module_tool":self.has_non_material_tool_drafts(),"node":self.node_drafts.has_pending(),"inspector":self.game_workbench.has_inspector_drafts(),"gameplay":self.game_workbench.has_graph_draft(),"document_differs_saved":self.document!=self.workflow.saved,"engine_permission":self.can_author_engine(),"playing":self.playing});
             if capture.startup_flags.as_ref() != Some(&flags) {
                 capture
                     .startup
@@ -114,12 +114,6 @@ impl Editor {
             return;
         }
         if capture.stage == 0 {
-            if self.workflow.review_custom_permission {
-                eprintln!(
-                    "V050 explicit Team Custom permission choice: Deny (no compilation authorized)"
-                );
-                self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
-            }
             assert!(!self.has_unsaved_work());
             let target = std::env::var_os("MODULE_ENGINE_V050_TARGET")
                 .map(|p| PathBuf::from(p).canonicalize().unwrap());
@@ -144,13 +138,7 @@ impl Editor {
                 let original = PathBuf::from(&self.path);
                 let original_document = self.document.clone();
                 assert!(self.load_workflow(target.clone().expect("Recent target")));
-                if self.workflow.review_custom_permission {
-                    self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
-                }
                 assert!(self.load_workflow(original));
-                if self.workflow.review_custom_permission {
-                    self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
-                }
                 assert_eq!(self.document, original_document);
                 let persisted: RecentProjects = serde_json::from_slice(
                     &fs::read(self.workflow.recent_path.as_ref().unwrap()).unwrap(),
@@ -313,10 +301,6 @@ impl Editor {
                 "discovery" | "startup-only" => {}
                 other if other.starts_with("hidden-") => {}
                 _ => unreachable!(),
-            }
-            if self.workflow.review_custom_permission {
-                eprintln!("V050 explicit Team Custom permission choice after Open: Deny");
-                self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
             }
             let expected = std::env::var("MODULE_ENGINE_V050_EXPECT_ENGINE").unwrap();
             assert_eq!(self.can_author_engine(), expected == "true");

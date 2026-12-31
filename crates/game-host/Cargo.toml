@@ -9,7 +9,7 @@ publish = false
 module-engine-core = { path = "../engine-core" }
 module-engine-content = { path = "../engine-content" }
 module-engine-project = { path = "../project-tools" }
-module-engine-script = { path = "../runtime-script" }
+module-engine-jobs = { path = "../jobs" }
 module-engine-host-services = { path = "../host-services", default-features = false }
 serde_json.workspace = true
 serde.workspace = true

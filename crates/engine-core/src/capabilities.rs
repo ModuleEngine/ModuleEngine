@@ -37,7 +37,6 @@ pub enum CapabilityConfiguration {
     ExecutionGraph,
     ComponentFields,
     ProjectSettings,
-    RustSource,
     HlslSource,
     NativeSource,
     ModuleTool,

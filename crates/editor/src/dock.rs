@@ -61,6 +61,9 @@ macro_rules! builtin_panels {
             fn from_saved_id(id: String) -> Option<Self> {
                 match id.as_str() {
                     $($id | $legacy => Some(Self::$variant),)+
+                    // Preserve the retired personal area as unavailable. It is
+                    // never offered by the panel registry or used to load code.
+                    "RustCustom" => Some(Self::Extension("builtin.rust-custom".into())),
                     _ if id.starts_with("builtin.")
                         || module_engine_game_ui::authoring::module_panel_name(&id).is_some() =>
                     {
@@ -101,7 +104,6 @@ builtin_panels! {
     EngineSettings => ("builtin.engine-settings", "EngineSettings", "Engine Exposure", "Composition", true),
     EngineOverview => ("builtin.engine-overview", "EngineOverview", "Engine Overview", "Composition", true),
     ModuleGraph => ("builtin.module-graph", "ModuleGraph", "Module Blueprint", "Composition", true),
-    RustCustom => ("builtin.rust-custom", "RustCustom", "Custom / Rust", "Code", false),
     Hlsl => ("builtin.hlsl", "Hlsl", "Custom / HLSL", "Code", true),
     ProjectFile => ("builtin.project-file", "ProjectFile", "Project File", "Code", true),
     History => ("builtin.history", "History", "History / Merge", "Review", false),
@@ -134,6 +136,27 @@ impl<'de> Deserialize<'de> for EditorType {
                 .ok_or_else(|| serde::de::Error::custom("Invalid saved panel ID")),
             Saved::Legacy(Legacy::Extension(id)) => Ok(Self::Extension(format!("module.{id}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod retired_personal_panel_tests {
+    use super::*;
+
+    #[test]
+    fn retired_source_area_is_inert_and_preserves_the_rest_of_the_layout() {
+        let retired: EditorType = serde_json::from_str("\"RustCustom\"").unwrap();
+        assert_eq!(retired, EditorType::Extension("builtin.rust-custom".into()));
+        assert!(
+            !EditorDescriptor::builtins(true)
+                .iter()
+                .any(|panel| panel.editor == retired)
+        );
+        let layout = DockLayout::single(retired);
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let restored: DockLayout = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored, layout);
+        assert!(serde_json::from_str::<EditorType>("\"unrelated-invalid-id\"").is_err());
     }
 }
 
@@ -1230,7 +1253,6 @@ impl DockLayout {
                             | EditorType::Viewport
                             | EditorType::Game
                             | EditorType::ModuleGraph
-                            | EditorType::RustCustom
                     );
                     let inset = if canvas { 0. } else { PANE_BODY_INSET };
                     let body = Rect::from_min_max(
@@ -2758,7 +2780,7 @@ mod tests {
     }
     #[test]
     fn explicit_return_retains_the_same_id_with_changed_neighbors_and_safe_last_area() {
-        let mut layout = DockLayout::single(EditorType::RustCustom);
+        let mut layout = DockLayout::single(EditorType::Hlsl);
         layout.detach(1).unwrap();
         let fallback = layout.docked_panes()[0].0;
         assert_ne!(fallback, 1);
@@ -2767,7 +2789,7 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
         assert_eq!(restored, layout);
         layout.return_area(1).unwrap();
-        assert_eq!(layout.docked_panes(), vec![(1, EditorType::RustCustom)]);
+        assert_eq!(layout.docked_panes(), vec![(1, EditorType::Hlsl)]);
         assert!(layout.detached.is_empty());
         let other = layout.split(1, Axis::Horizontal).unwrap();
         layout.choose(other, EditorType::Assets);
@@ -2778,7 +2800,7 @@ mod tests {
         layout.return_area(other).unwrap();
         layout.validate().unwrap();
         assert!(layout.docked_panes().contains(&(other, EditorType::Assets)));
-        assert!(layout.docked_panes().contains(&(1, EditorType::RustCustom)));
+        assert!(layout.docked_panes().contains(&(1, EditorType::Hlsl)));
     }
     #[test]
     fn close_detached_removes_only_that_instance_and_survives_layout_roundtrip() {

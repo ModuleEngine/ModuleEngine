@@ -1,9 +1,8 @@
 //! Standalone game export: runtime executable, authored data, assets and compiled code.
-use crate::game_host::script_ids;
+use crate::native_build::NativePlayerTools;
 use module_engine_content::ContentLibrary;
 use module_engine_core::GraphDocument;
 use module_engine_project::{AssetManifest, hash_file, publish_new_directory, resolve_relative};
-use module_engine_script::{ScriptCompiler, ScriptInput};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -207,7 +206,7 @@ fn build_native_player_variant(
         ));
     }
     let build_root = native_cache_root(backend, "player-build");
-    let compiler = ScriptCompiler::new(backend.into(), build_root.clone());
+    let compiler = NativePlayerTools::new(backend);
     let target = native_cache_root(backend, "player-native-target");
     build_native_player_snapshot(&compiler, backend, &target, &features, &build_root, &key)
 }
@@ -268,7 +267,7 @@ fn native_player_build_lease(build_root: &Path) -> Result<fs::File, String> {
 }
 
 fn build_native_player_snapshot(
-    compiler: &ScriptCompiler,
+    compiler: &NativePlayerTools,
     backend: &Path,
     target: &Path,
     features: &BTreeSet<String>,
@@ -298,7 +297,7 @@ fn build_native_player_snapshot(
 }
 
 fn native_player_command(
-    compiler: &ScriptCompiler,
+    compiler: &NativePlayerTools,
     binary: &Path,
     backend: &Path,
 ) -> std::process::Command {
@@ -326,7 +325,7 @@ fn native_player_command(
 }
 
 fn player_cargo_build(
-    compiler: &ScriptCompiler,
+    compiler: &NativePlayerTools,
     cargo: &Path,
     backend: &Path,
     target: &Path,
@@ -339,16 +338,16 @@ fn player_cargo_build(
     Ok(command)
 }
 
-/// Cargo paths and HOST/TARGET proof are shared with Custom. Keep the caller's
+/// Preserve Cargo paths and HOST/TARGET proof. Keep the caller's
 /// build lease alive until its immutable snapshot has been verified.
 fn build_native_player_product(
-    compiler: &ScriptCompiler,
+    compiler: &NativePlayerTools,
     backend: &Path,
     target: &Path,
     features: &BTreeSet<String>,
     log_path: &Path,
 ) -> Result<PathBuf, String> {
-    use module_engine_script::cargo_build::{Collector, Selector, native_host};
+    use module_engine_jobs::cargo_build::{Collector, Selector, native_host};
     let cargo = compiler
         .cargo_binary
         .as_deref()
@@ -492,28 +491,43 @@ fn require_native_service_support(features: &BTreeSet<String>) -> Result<(), Str
     }
     Ok(())
 }
-fn owners_prove_asset_free_sources(document: &GraphDocument) -> bool {
-    let owners = module_engine_editor_composition::authoring();
-    document
-        .custom_sources
-        .keys()
-        .all(|source| owners.asset_free_source_owner(document, source).is_some())
-}
 
 fn prepare_player_assets(
     document: &mut GraphDocument,
     asset_root: &Path,
     backend: &Path,
 ) -> Result<(), String> {
-    let composition = crate::host::composition_at(backend)?;
-    if let Some(game) = &document.game
-        && !script_ids(game, &composition.modules).is_empty()
-        && owners_prove_asset_free_sources(document)
-    {
-        // This newly permitted reduction must retain the former Custom export
-        // preflight over the entire declared library before dropping any entry.
-        // The existing no-scheduled-Custom path still selects only needed assets.
-        prepare_files(document, game, asset_root, backend)?;
+    module_engine_core::validate_native_only_document(document)?;
+    // A name conflict is an error even if reachability would hide one of the
+    // entries. Do not read missing unreferenced files just to project the game.
+    let declared = AssetManifest::from_value(&document.asset_manifest)?;
+    let mut names = BTreeMap::new();
+    for entry in declared.assets.values() {
+        let relative = module_engine_project::normalize_relative(&entry.path)?;
+        if reserved_player_path(&relative) {
+            return Err(format!(
+                "Player generated/control paths cannot be exported as assets: {relative}"
+            ));
+        }
+        if let Some(previous) = names.insert(relative.to_lowercase(), relative.clone())
+            && previous != relative
+        {
+            return Err(format!(
+                "Player asset paths collide: {previous} and {relative}"
+            ));
+        }
+    }
+    for dependency in crate::runtime_delivery::shader_dependencies(document, backend)? {
+        let relative = module_engine_project::normalize_relative(&dependency)?;
+        if let Some(asset) = names.get(&relative.to_lowercase())
+            && (*asset != relative
+                || hash_file(&resolve_relative(asset_root, asset)?)?
+                    != hash_file(&resolve_relative(backend, &relative)?)?)
+        {
+            return Err(format!(
+                "Player asset/backend paths or bytes collide: {asset} and {relative}"
+            ));
+        }
     }
     select_player_assets(document, backend)
 }
@@ -535,31 +549,17 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
     for request in &requests {
         references.extend(request.asset_references.iter().cloned());
     }
-    // Keep the established no-scheduled-Custom policy. To extend pruning to an
-    // active Custom schedule, every retained source needs a unique owner proof;
-    // an unknown scheduled or retained root source keeps the library intact.
-    let no_scheduled_custom = script_ids(game, &composition.modules).is_empty();
-    if no_scheduled_custom || owners_prove_asset_free_sources(document) {
+    {
         let mut manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let paths = references
             .iter()
             .map(|r| manifest.resolve_reference(r))
             .collect::<Result<BTreeSet<_>, _>>()?;
-        // Owner evidence only extends removal to unused declared cue WAVs;
-        // unrelated author data remains available even to an asset-free worker.
-        let cue_paths = game
-            .audio_cues
-            .values()
-            .filter_map(|cue| manifest.resolve_reference(cue).ok())
-            .filter(|path| path.to_ascii_lowercase().ends_with(".wav"))
-            .collect::<BTreeSet<_>>();
         let mut retained = manifest
             .assets
             .iter()
             .filter(|(id, entry)| {
-                (!no_scheduled_custom && !cue_paths.contains(&entry.path))
-                    || references.contains(&format!("asset://{id}"))
-                    || paths.contains(&entry.path)
+                references.contains(&format!("asset://{id}")) || paths.contains(&entry.path)
             })
             .map(|(id, _)| id.clone())
             .collect::<BTreeSet<_>>();
@@ -590,9 +590,9 @@ pub fn export(
     document: &GraphDocument,
     asset_root: &Path,
     backend_root: &Path,
-    compile_root: &Path,
     destination: &Path,
 ) -> Result<PathBuf, String> {
+    module_engine_core::validate_native_only_document(document)?;
     let absolute = if destination.is_absolute() {
         destination.to_path_buf()
     } else {
@@ -636,20 +636,19 @@ pub fn export(
     ));
     fs::create_dir(&stage).map_err(|error| error.to_string())?;
     let stage = stage.canonicalize().map_err(|error| error.to_string())?;
-    let result = export_into_staging(document, asset_root, backend_root, compile_root, &stage)
-        .and_then(|_| {
-            if existing_empty {
-                // remove_dir refuses a racing writer's nonempty directory. It
-                // never recursively removes a selected destination.
-                fs::remove_dir(&destination).map_err(|error| {
-                    format!("Player destination changed before publication: {error}")
-                })?;
-            }
-            publish_new_directory(&stage, &destination)?;
-            Ok(destination.clone())
-        });
+    let result = export_into_staging(document, asset_root, backend_root, &stage).and_then(|_| {
+        if existing_empty {
+            // remove_dir refuses a racing writer's nonempty directory. It
+            // never recursively removes a selected destination.
+            fs::remove_dir(&destination).map_err(|error| {
+                format!("Player destination changed before publication: {error}")
+            })?;
+        }
+        publish_new_directory(&stage, &destination)?;
+        Ok(destination.clone())
+    });
     // Only this operation's freshly created sibling stage may be cleaned up.
-    // A failed export never leaves compiled workers/resources at the final path.
+    // A failed export never leaves runtime files at the final path.
     if stage.exists() {
         if stage.parent() != Some(parent.as_path())
             || stage.canonicalize().ok().as_ref() != Some(&stage)
@@ -683,7 +682,6 @@ fn export_into_staging(
     document: &GraphDocument,
     asset_root: &Path,
     backend_root: &Path,
-    compile_root: &Path,
     destination: &Path,
 ) -> Result<PathBuf, String> {
     let mut prepared = crate::runtime_delivery::prepare(document, backend_root)?;
@@ -714,6 +712,14 @@ fn export_into_staging(
     // Validate the complete plan before creating an export directory. Assets
     // belong to the selected project; immutable GPU sources belong to backend.
     let files = prepare_files(document, game, &asset_root, &backend_root)?;
+    let mut runtime =
+        module_engine_project::EngineProfile::player_projection(document, &composition)?;
+    if let Some(game) = &mut runtime.game {
+        game.scene_assets.clear();
+    }
+    let runtime_value = serde_json::to_value(&runtime).map_err(|error| error.to_string())?;
+    module_engine_player::package::validate_shader_free_project(&runtime_value)?;
+    let runtime_bytes = serde_json::to_vec_pretty(&runtime).map_err(|error| error.to_string())?;
     let destination = if destination.is_absolute() {
         destination.to_path_buf()
     } else {
@@ -755,28 +761,6 @@ fn export_into_staging(
             ));
         }
     }
-    let runtimes = module_engine_player::script_runtime_registry()?;
-    for id in script_ids(game, &composition.modules) {
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err("Game script IDs need letters, digits, underscore or dash".into());
-        }
-        let source = document
-            .custom_sources
-            .get(&id)
-            .ok_or_else(|| format!("Missing Custom source '{id}'"))?;
-        runtimes
-            .resolve()?
-            .prepare(ScriptInput::Export {
-                sdk: compile_root,
-                source,
-            })?
-            .export_precompiled(&destination.join("scripts").join(id))
-            .map_err(|e| e.to_string())?;
-    }
     #[cfg(feature = "texture-bake")]
     if delivery.bake_textures {
         let manifest = AssetManifest::from_value(&document.asset_manifest)?;
@@ -804,19 +788,7 @@ fn export_into_staging(
         }
         fs::copy(&source, destination.join(name)).map_err(|e| e.to_string())?;
     }
-    fs::write(
-        destination.join("project.json"),
-        serde_json::to_vec_pretty(&{
-            // Player consumes a sealed hydrated projection, not editable sources.
-            let mut runtime = document.clone();
-            if let Some(game) = &mut runtime.game {
-                game.scene_assets.clear();
-            }
-            runtime
-        })
-        .map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(destination.join("project.json"), runtime_bytes).map_err(|e| e.to_string())?;
     fs::write(destination.join("README.txt"),format!("ModuleEngine standalone Player\nLaunch ./{PLAYER_EXECUTABLE}. Rust, Cargo, DXC and engine sources are not required.\nNative platform: {}. Packages are not cross-platform binaries.\nSelected native features: {}\nGameplay and window shortcuts are defined by the selected game. Follow its on-screen controls; use the window Close button to exit.\nAn installed compatible GPU driver is required for GPU rendering; Linux GUI also requires a working Wayland or X11 session and the system runtime libraries used by this native build.\nLicenses: ModuleEngine is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE); bundled third-party notices are in THIRD-PARTY-LICENSES.txt.\n",native_platform(),features.iter().cloned().collect::<Vec<_>>().join(", "))).map_err(|e|e.to_string())?;
     let mut files = BTreeSet::new();
     collect_files(&destination, &destination, &mut files)?;
@@ -843,7 +815,7 @@ fn export_into_staging(
         serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    // Read from the actual exported root, with no compile root and sealed GPU artifacts.
+    // Read from the exported root using only sealed GPU artifacts.
     validate_package(&destination)?;
     verify_native_player(&destination)?;
     Ok(destination)
@@ -938,35 +910,7 @@ struct PreparedFile {
     hash: String,
 }
 
-fn script_directories(
-    game: &module_engine_core::GameProject,
-    modules: &module_engine_core::ModuleRegistry,
-) -> Result<BTreeSet<String>, String> {
-    let mut directories = BTreeMap::<String, String>::new();
-    for id in script_ids(game, modules) {
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err("Game script IDs need letters, digits, underscore or dash".into());
-        }
-        let folded = id.to_ascii_lowercase();
-        if let Some(previous) = directories.insert(folded, id.clone())
-            && previous != id
-        {
-            return Err(format!(
-                "Player script directories collide on Windows: '{previous}' and '{id}'"
-            ));
-        }
-    }
-    Ok(directories
-        .into_keys()
-        .map(|id| format!("scripts/{id}"))
-        .collect())
-}
-
-fn reserved_player_path(relative: &str, scripts: &BTreeSet<String>) -> bool {
+fn reserved_player_path(relative: &str) -> bool {
     let relative = relative.to_lowercase();
     let first = relative.split('/').next().unwrap_or("");
     if matches!(
@@ -981,6 +925,7 @@ fn reserved_player_path(relative: &str, scripts: &BTreeSet<String>) -> bool {
             | "third-party-licenses.txt"
             | ".module-engine-package.json"
             | ".spirv"
+            | "spirv.json"
             | module_engine_core::PACKAGE_TEXTURE_DIR
             | ".sdk"
             | ".work"
@@ -991,10 +936,7 @@ fn reserved_player_path(relative: &str, scripts: &BTreeSet<String>) -> bool {
     ) {
         return true;
     }
-    relative == "scripts"
-        || scripts
-            .iter()
-            .any(|folder| relative == *folder || relative.starts_with(&format!("{folder}/")))
+    module_engine_player::package::reserved_rust_path(&relative)
 }
 
 /// File identities are resolved before any destination is created. A selected
@@ -1009,7 +951,6 @@ fn prepare_files(
     let mut library = ContentLibrary::new(asset_root)?;
     library.set_asset_paths(manifest.asset_paths());
     let composition = crate::host::composition_at(backend_root)?;
-    let scripts = script_directories(game, &composition.modules)?;
     let environment_active = composition
         .activity(document)?
         .components
@@ -1055,37 +996,43 @@ fn prepare_files(
     }
     manifest.verify(asset_root)?;
     assets.extend(manifest.assets.values().map(|e| e.path.clone()));
-    let backend = crate::runtime_delivery::shader_dependencies(document, backend_root)?;
+    // Includes belong to the authoring backend. Validate their closure, but
+    // never add them to the Player asset plan, regardless of extension.
+    let includes = crate::runtime_delivery::shader_dependencies(document, backend_root)?
+        .into_iter()
+        .map(|path| path.to_lowercase())
+        .collect::<BTreeSet<_>>();
     let mut files = BTreeMap::<String, PreparedFile>::new();
-    for (root, paths) in [(asset_root, assets), (backend_root, backend)] {
-        for path in paths {
-            let relative = module_engine_project::normalize_relative(&path)?;
-            if reserved_player_path(&relative, &scripts) {
+    for path in assets {
+        let relative = module_engine_project::normalize_relative(&path)?;
+        let folded = relative.to_lowercase();
+        if reserved_player_path(&relative)
+            || module_engine_player::package::shader_source_path(&relative)
+            || includes.contains(&folded)
+        {
+            return Err(format!(
+                "Player generated/control paths and shader sources cannot be exported as assets: {relative}"
+            ));
+        }
+        let source = resolve_relative(asset_root, &relative)?;
+        let hash = hash_file(&source)?;
+        if let Some(previous) = files.get(&folded) {
+            if previous.relative != relative || previous.hash != hash {
                 return Err(format!(
-                    "Player generated/control paths cannot be exported as assets: {relative}"
+                    "Player asset paths or bytes collide: {} and {relative}",
+                    previous.relative
                 ));
             }
-            let source = resolve_relative(root, &relative)?;
-            let hash = hash_file(&source)?;
-            let folded = relative.to_lowercase();
-            if let Some(previous) = files.get(&folded) {
-                if previous.relative != relative || previous.hash != hash {
-                    return Err(format!(
-                        "Player asset/backend paths or bytes collide: {} and {relative}",
-                        previous.relative
-                    ));
-                }
-                continue;
-            }
-            files.insert(
-                folded,
-                PreparedFile {
-                    relative,
-                    source,
-                    hash,
-                },
-            );
+            continue;
         }
+        files.insert(
+            folded,
+            PreparedFile {
+                relative,
+                source,
+                hash,
+            },
+        );
     }
     for path in files.keys() {
         let mut ancestors = path.split('/').collect::<Vec<_>>();
@@ -1369,40 +1316,33 @@ mod tests {
             run(label, &backend, &folder.join(label), document);
         }
 
-        let path = backend.join("game-project.json");
-        let raw = fs::read(&path).unwrap();
-        let candidate = migration_candidate(&raw, ProfileKind::Arpg, &backend).unwrap();
+        let native = crate::game_templates::demo_document();
         run(
-            "game-project.json (migrated)",
+            "native-two-arenas",
             &backend,
-            &folder.join("game-project-v3"),
-            externalize_scenes(&candidate.document, false).unwrap(),
+            &folder.join("native-two-arenas"),
+            externalize_scenes(&native, false).unwrap(),
         );
-        assert_eq!(fs::read(&path).unwrap(), raw);
-
-        let raw = fs::read(backend.join("game-project-v4.json")).unwrap();
+        let mut stale = serde_json::to_value(&native).unwrap();
+        stale["engine_lock"]["sdk"]["data_api_fingerprint"] =
+            serde_json::json!("module-engine-data-api/v4");
+        let raw = serde_json::to_vec(&stale).unwrap();
         let old_pin = folder.join("old-sdk-pin.json");
         fs::write(&old_pin, &raw).unwrap();
-        let error = crate::project::read(&old_pin).unwrap_err();
-        assert!(
-            error.contains(module_engine_core::SDK_DATA_API_FINGERPRINT),
-            "{error}"
-        );
+        assert!(crate::project::read(&old_pin).is_err());
         assert_eq!(fs::read(old_pin).unwrap(), raw);
     }
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn legacy_game_audio_uses_the_installed_playback_alias_and_host_asset_resolver() {
-        use crate::engine_profiles::{ProfileKind, migration_candidate};
         use module_engine_host_services::{
             AUDIO_SERVICE_ID, HostServiceContext, HostServiceRegistry, WAV_SERVICE_ID,
             install_audio,
         };
         let backend = backend_root();
-        let raw = fs::read(backend.join("game-project.json")).unwrap();
-        let candidate = migration_candidate(&raw, ProfileKind::Arpg, &backend).unwrap();
-        let document = candidate.document;
+        let document = crate::game_templates::demo_document();
+        let original = serde_json::to_vec(&document).unwrap();
         let game = document.game.as_ref().unwrap();
         let composition = crate::host::composition_at(&backend).unwrap();
         let requests: Vec<_> = composition
@@ -1452,13 +1392,11 @@ mod tests {
             .err()
             .expect("Audio must use the host's in-project asset validation");
         assert!(rejected.contains("Audio cue 'hit'"));
-        assert_eq!(fs::read(backend.join("game-project.json")).unwrap(), raw);
+        assert_eq!(serde_json::to_vec(&document).unwrap(), original);
     }
 
     #[test]
-    #[ignore = "explicitly migrates a copy of the checked-in v3 game and compiles its worker"]
     fn existing_game_project_save_load_save_keeps_exact_bytes() {
-        module_engine_script::requires_offline_sdk!();
         let source = backend_root().join("game-project.json");
         let before = fs::read(&source).unwrap();
         let folder = fixture();
@@ -1497,9 +1435,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "builds a native Player and Rust worker from the Full checkout"]
-    fn stable_ids_survive_authored_save_player_export_and_rust_ipc() {
-        module_engine_script::requires_offline_sdk!();
+    fn stable_ids_survive_authored_save_and_native_system_execution() {
+        check_stable_ids(false);
+    }
+
+    #[test]
+    #[ignore = "builds and launches a real offscreen Player from Full sources"]
+    fn stable_ids_survive_native_export_and_player_restart() {
+        check_stable_ids(true);
+    }
+
+    fn check_stable_ids(export_player: bool) {
         use module_engine_core::{
             AuthoredObject, ExecutionGraph, GameProject, GameState, Prefab, SystemNode,
             SystemResource, SystemStage, Transform, WorldKind, WorldObject, demo_document,
@@ -1565,9 +1511,9 @@ mod tests {
                 name: "Update".into(),
                 nodes: vec![SystemNode {
                     id: "stable-id-probe".into(),
-                    module: "custom.rust.update".into(),
-                    params: json!({"source_id":"stable-id-probe","components":[SPIN]}),
-                    bindings: ["world", "input", "events"]
+                    module: SPIN.into(),
+                    params: json!({}),
+                    bindings: ["world"]
                         .into_iter()
                         .map(|name| (name.into(), name.into()))
                         .collect(),
@@ -1576,33 +1522,6 @@ mod tests {
             }],
         };
         document.game = Some(game);
-        document.custom_sources.insert(
-            "stable-id-probe".into(),
-            format!(
-                r#"fn update(ctx: &mut ScriptContext) {{
-    let child = ctx.object({CHILD}).unwrap();
-    let parent = child.parent.unwrap();
-    let owner = ctx.reference(child.id, "owner").unwrap();
-    assert_eq!(parent, {TARGET});
-    assert_eq!(owner, parent);
-    assert_eq!(ctx.object(owner).unwrap().color, {PREFAB_COLOR:?});
-    assert_eq!(ctx.object(owner).unwrap().transform.scale[0].to_bits(), (-0.0_f32).to_bits());
-    let exact = ctx.component_property(owner, "{SPIN}", "Exact-Key").unwrap();
-    assert!(exact["0"].is_null());
-    assert_eq!(exact["a.b"].as_u64(), Some(u64::MAX));
-    assert!(exact.get("a").is_none());
-    let list = ctx.component_property(owner, "{SPIN}", "list").unwrap();
-    assert!(list[0].is_u64());
-    assert!(list[1].is_f64());
-    assert_eq!(list[2].as_f64().unwrap().to_bits(), (-0.0_f64).to_bits());
-    assert_eq!(list[3].as_f64().unwrap().to_bits(), 0.5084457492070562_f64.to_bits());
-    assert_eq!(ctx.component_property(owner, "{SPIN}", "axis").unwrap().as_str(), Some("y"));
-    assert!(ctx.component_property(owner, "{SPIN}", "axis.missing").is_none());
-    assert!(ctx.component_property(owner, "{UNKNOWN}", "opaque").is_none());
-    ctx.set_position(owner, [2.0, 0.0, 0.0]);
-}}"#
-            ),
-        );
         crate::engine_profiles::finish_template(
             &mut document,
             crate::engine_profiles::ProfileKind::Neutral,
@@ -1676,44 +1595,105 @@ mod tests {
         assert!(error.contains("example.spin.speed"), "{error}");
         assert!(!rejected.exists());
 
-        let exported = export(
-            &loaded.document,
-            &first,
-            &backend,
-            &backend,
-            &folder.join("player"),
+        let composition = crate::host::composition_at(&backend).unwrap();
+        let world_node = composition
+            .modules
+            .render_route(&loaded.document)
+            .unwrap()
+            .world
+            .id
+            .clone();
+        let mut host = module_engine_host::GameHost::build(
+            loaded.document.clone(),
+            composition,
+            module_engine_host::HostOptions {
+                asset_root: first.clone(),
+                backend_root: Some(backend.clone()),
+                render: module_engine_host::RenderMode::Headless { world_node },
+                services: module_engine_player::service_registry().unwrap(),
+                services_enabled: false,
+            },
+            None,
         )
         .unwrap();
-        let help = fs::read_to_string(exported.join("README.txt")).unwrap();
-        assert!(help.contains("Gameplay and window shortcuts are defined by the selected game"));
-        assert!(!help.contains("Escape closes"));
-        assert!(!help.contains("R restarts"));
-        let result = std::process::Command::new(exported.join(PLAYER_EXECUTABLE))
-            .arg("--headless-check")
-            .arg(&exported)
-            .current_dir(&exported)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        fs::write(folder.join("player-headless.json"), &result.stdout).unwrap();
-        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(report["source_compilation"], false);
-        let state: GameState = serde_json::from_value(report["state"].clone()).unwrap();
+        for _ in 0..3 {
+            host.step(1. / 60., &module_engine_core::GameInput::default())
+                .unwrap();
+        }
+        let state = host.session.state().clone();
         assert_eq!(state.tick, 3);
         assert_eq!(state.world.object(CHILD).unwrap().parent, Some(TARGET));
         assert_eq!(state.world.references(CHILD).unwrap()["owner"], TARGET);
         let target = state.world.object(TARGET).unwrap();
         assert_eq!(target.id, TARGET);
         assert_eq!(target.color, PREFAB_COLOR);
-        assert_eq!(target.transform.translation, [2., 0., 0.]);
+        assert!(target.transform.rotation[1] > 0.);
         assert_eq!(target.transform.scale[0].to_bits(), (-0.0_f32).to_bits());
         let saved_state = serde_json::to_vec(&state).unwrap();
         let loaded_state: GameState = serde_json::from_slice(&saved_state).unwrap();
         assert_eq!(saved_state, serde_json::to_vec(&loaded_state).unwrap());
+
+        if export_player {
+            let exported =
+                export(&loaded.document, &first, &backend, &folder.join("player")).unwrap();
+            let sealed: GraphDocument =
+                serde_json::from_slice(&fs::read(exported.join("project.json")).unwrap()).unwrap();
+            let game = sealed.game.as_ref().unwrap();
+            assert!(game.scene_assets.is_empty());
+            // The authored scene keeps the unavailable component. The sealed
+            // runtime only carries active components, including their opaque fields.
+            assert_eq!(fs::read(&source).unwrap(), project_bytes);
+            assert_eq!(fs::read(first.join(scene_path)).unwrap(), scene_bytes);
+            let target = &game.scenes["empty"].objects[1];
+            assert_eq!(target.object.id, TARGET);
+            assert!(!target.components.contains_key(UNKNOWN));
+            let objects = game.resolve_scene(&game.entry_scene).unwrap();
+            assert_eq!(objects[0].object.id, CHILD);
+            assert_eq!(objects[0].object.parent, Some(TARGET));
+            assert_eq!(objects[0].references["owner"], TARGET);
+            assert_eq!(objects[1].object.id, TARGET);
+            assert_eq!(
+                serde_json::to_string(&game.prefabs["target"].components[SPIN]).unwrap(),
+                PAYLOAD,
+            );
+            let help = fs::read_to_string(exported.join("README.txt")).unwrap();
+            assert!(
+                help.contains("Gameplay and window shortcuts are defined by the selected game")
+            );
+            assert!(!help.contains("Escape closes"));
+            assert!(!help.contains("R restarts"));
+            let result = std::process::Command::new(exported.join(PLAYER_EXECUTABLE))
+                .arg("--headless-check")
+                .arg(&exported)
+                .current_dir(&exported)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            fs::write(folder.join("player-headless.json"), &result.stdout).unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(report["source_compilation"], false);
+            assert_eq!(report["headless"], true);
+            assert_eq!(report["package_hashes_verified"], true);
+            assert_eq!(report["exact_contract_lock_verified"], true);
+            let player_state: GameState = serde_json::from_value(report["state"].clone()).unwrap();
+            assert_eq!(player_state.tick, 3);
+            assert_eq!(
+                player_state.world.object(CHILD).unwrap().parent,
+                Some(TARGET)
+            );
+            assert_eq!(
+                player_state.world.references(CHILD).unwrap()["owner"],
+                TARGET
+            );
+            assert_eq!(player_state.world.object(TARGET).unwrap().id, TARGET);
+            // Compare serialized data as well as identity. Float equality
+            // cannot distinguish the exact sign of the zero above.
+            assert_eq!(serde_json::to_vec(&player_state).unwrap(), saved_state);
+        }
 
         // Each changed file differs only in the sign bit of one number. The
         // writer must publish it even though ordinary float equality matches.
@@ -1769,7 +1749,7 @@ mod tests {
     }
 
     #[test]
-    fn project_open_preserves_and_rejects_an_earlier_custom_sdk_pin() {
+    fn project_open_preserves_and_rejects_an_earlier_native_sdk_pin() {
         use crate::distribution::{
             DistributionProfile, ProjectEngineBinding, detect, project_binding_path,
         };
@@ -1795,15 +1775,12 @@ mod tests {
             document.engine_lock
         );
 
-        let composition = crate::host::composition_at(&backend).unwrap();
-        assert!(
-            composition
-                .required_contracts(&document)
-                .unwrap()
-                .requires_sdk
-        );
         let lock = document.engine_lock.as_mut().unwrap();
-        lock.sdk.as_mut().unwrap().data_api_fingerprint = "module-engine-data-api/v3".into();
+        assert_eq!(
+            lock.sdk.as_ref(),
+            Some(&module_engine_core::SdkIdentity::current())
+        );
+        lock.sdk.as_mut().unwrap().data_api_fingerprint = "module-engine-data-api/v4".into();
         // Build an integrity-valid fixture like the previous SDK would save.
         let mut payload = serde_json::to_value(&*lock).unwrap();
         payload.as_object_mut().unwrap().remove("lock_fingerprint");
@@ -1814,7 +1791,7 @@ mod tests {
         fs::write(&path, &prior).unwrap();
         let error = crate::project::read(&path).unwrap_err();
         assert!(
-            error.contains("SDK requires exact data/API identity 'module-engine-data-api/v4'"),
+            error.contains("SDK requires exact data/API identity 'module-engine-data-api/v5'"),
             "{error}"
         );
         assert_eq!(fs::read(&path).unwrap(), prior);
@@ -1974,9 +1951,48 @@ mod tests {
     }
 
     #[test]
+    fn runtime_delivery_strips_inactive_blueprint_hlsl_only_in_the_player_copy() {
+        let root = backend_root();
+        let original = crate::runtime_delivery::tests::software_with_inactive_vulkan();
+        let before = serde_json::to_vec(&original).unwrap();
+        let composition = crate::host::composition_at(&root).unwrap();
+        let prepared = crate::runtime_delivery::prepare(&original, &root).unwrap();
+        let team = serde_json::to_vec(&prepared).unwrap();
+        let profile = module_engine_project::EngineProfile::from_document(&prepared).unwrap();
+        assert!(
+            profile
+                .blueprint
+                .shader_sources
+                .contains_key("inactive-shader")
+        );
+        let projected =
+            module_engine_project::EngineProfile::player_projection(&prepared, &composition)
+                .unwrap();
+        assert!(projected.shader_sources.is_empty());
+        let sealed = module_engine_project::EngineProfile::from_document(&projected).unwrap();
+        assert!(sealed.blueprint.shader_sources.is_empty());
+        assert_ne!(sealed.identity.fingerprint, profile.identity.fingerprint);
+        let authored = prepared.engine_lock.as_ref().unwrap();
+        let active = projected.engine_lock.as_ref().unwrap();
+        assert_eq!(active.component_schemas, authored.component_schemas);
+        assert_eq!(active.system_state_schemas, authored.system_state_schemas);
+        assert_eq!(active.sdk, authored.sdk);
+        assert_eq!(projected.module_versions, prepared.module_versions);
+        assert_eq!(projected.root, prepared.root);
+        crate::engine_profiles::validate(&projected, &root).unwrap();
+        assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+        assert_eq!(serde_json::to_vec(&prepared).unwrap(), team);
+        let mut stale = prepared;
+        stale.engine_lock.as_mut().unwrap().lock_fingerprint.clear();
+        assert!(
+            module_engine_project::EngineProfile::player_projection(&stale, &composition).is_err()
+        );
+    }
+
+    #[test]
     fn runtime_delivery_keeps_team_asset_library_and_player_prunes_unused_assets() {
         let backend = backend_root();
-        let guard = module_engine_script::TestArtifactGuard::new(
+        let guard = module_engine_jobs::TestArtifactGuard::new(
             &std::env::temp_dir(),
             "runtime-asset-policy",
         )
@@ -2037,7 +2053,7 @@ mod tests {
     fn native_player_target_modes_use_actual_artifacts() {
         const CASE: &str = "MODULE_ENGINE_P4_TARGET_CASE";
         const NAME: &str = "game_package::tests::native_player_target_modes_use_actual_artifacts";
-        let compiler = ScriptCompiler::new(backend_root(), std::env::temp_dir());
+        let compiler = NativePlayerTools::new(&backend_root());
         let rustc = compiler
             .rustc_binary
             .as_deref()
@@ -2047,10 +2063,9 @@ mod tests {
             .output()
             .unwrap();
         assert!(version.status.success());
-        let host = module_engine_script::cargo_build::native_host(&String::from_utf8_lossy(
-            &version.stdout,
-        ))
-        .unwrap();
+        let host =
+            module_engine_jobs::cargo_build::native_host(&String::from_utf8_lossy(&version.stdout))
+                .unwrap();
         let Ok(mode) = std::env::var(CASE) else {
             for mode in ["default", "environment", "configuration", "foreign"] {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
@@ -2094,8 +2109,7 @@ mod tests {
             return;
         };
         let guard =
-            module_engine_script::TestArtifactGuard::new(&std::env::temp_dir(), "p4-native")
-                .unwrap();
+            module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "p4-native").unwrap();
         let root = guard.path();
         fs::create_dir_all(root.join("crates/player/src")).unwrap();
         fs::write(
@@ -2244,9 +2258,9 @@ mod tests {
     #[test]
     #[ignore = "native Cargo snapshot acceptance: run explicitly with restored tools and no competing builds"]
     fn concurrent_native_player_variants_keep_immutable_snapshots() {
-        let compiler = ScriptCompiler::new(backend_root(), std::env::temp_dir());
+        let compiler = NativePlayerTools::new(&backend_root());
         let guard =
-            module_engine_script::TestArtifactGuard::new(&std::env::temp_dir(), "p4-snapshots")
+            module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "p4-snapshots")
                 .unwrap();
         let root = guard.path();
         fs::create_dir_all(root.join("crates/player/src")).unwrap();
@@ -2353,7 +2367,7 @@ mod tests {
         );
         let folder = fixture();
         let destination = folder.join("unsupported audio export");
-        let error = export(&document, &backend, &backend, &backend, &destination).unwrap_err();
+        let error = export(&document, &backend, &backend, &destination).unwrap_err();
         assert!(
             error.contains("audio.wav") && error.contains("Explicitly remove"),
             "{error}"
@@ -2371,7 +2385,6 @@ mod tests {
 
     #[test]
     fn player_failed_compilation_leaves_destination_retryable() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let backend = backend_root();
         let folder = fixture();
@@ -2387,15 +2400,23 @@ mod tests {
         manifest
             .register("project-data", "assets/data/project.txt", &assets)
             .unwrap();
+        // A referenced model owns this data file. Keeping an unreferenced
+        // entry would test the old assumption that code can read any asset.
+        fs::create_dir_all(assets.join("assets/models")).unwrap();
+        let model = "assets/models/demo_crystal.glb";
+        fs::copy(backend.join(model), assets.join(model)).unwrap();
+        manifest.register("model", model, &assets).unwrap();
+        manifest.assets.get_mut("model").unwrap().dependencies = vec!["project-data".into()];
+        let game = document.game.as_mut().unwrap();
+        game.scenes.get_mut(&game.entry_scene).unwrap().objects[0]
+            .components
+            .insert("mesh".into(), serde_json::json!({"path":"asset://model"}));
         document.asset_manifest = serde_json::to_value(manifest).unwrap();
         let mut invalid = document.clone();
-        invalid.custom_sources.insert(
-            "game-controller".into(),
-            "fn update(ctx: &mut ScriptContext) { let broken = ; }".into(),
-        );
+        bind_include_source(&mut invalid, "this is not valid HLSL");
         let destination = folder.join("player");
         fs::create_dir(&destination).unwrap();
-        let error = export(&invalid, &assets, &backend, &backend, &destination).unwrap_err();
+        let error = export(&invalid, &assets, &backend, &destination).unwrap_err();
         assert!(
             error.contains("error") || error.contains("compil"),
             "{error}"
@@ -2414,17 +2435,10 @@ mod tests {
             b"selected project data"
         );
 
-        let exported = export(&document, &assets, &backend, &backend, &destination).unwrap();
+        let exported = export(&document, &assets, &backend, &destination).unwrap();
         assert_eq!(exported, destination.canonicalize().unwrap());
         validate_package(&exported).unwrap();
-        assert!(
-            exported
-                .join(format!(
-                    "scripts/game-controller/worker{}",
-                    std::env::consts::EXE_SUFFIX
-                ))
-                .is_file()
-        );
+        assert!(!exported.join("scripts").exists());
         assert_eq!(
             fs::read(exported.join("assets/data/project.txt")).unwrap(),
             b"selected project data"
@@ -2532,7 +2546,7 @@ mod tests {
             );
         }
         assert!(plan.keys().all(|p| !p.contains("asset://")));
-        assert!(plan["assets/gpu/forward.hlsl"].source.starts_with(&backend));
+        assert!(!plan.contains_key("assets/gpu/forward.hlsl"));
         doc.game
             .as_mut()
             .unwrap()
@@ -2546,9 +2560,9 @@ mod tests {
     }
 
     #[test]
-    fn selected_player_assets_keep_transitive_manifest_dependencies_without_custom() {
+    fn selected_player_assets_keep_transitive_manifest_dependencies_with_native_systems() {
         let backend = backend_root();
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &backend.join(".work/test-temp"),
             "player-dependency-closure",
         )
@@ -2582,7 +2596,6 @@ mod tests {
         for reference in ["asset://model", "assets/models/demo_crystal.glb"] {
             let mut authored = crate::game_host::puzzle_document();
             let game = authored.game.as_mut().unwrap();
-            assert!(script_ids(game, &crate::host::registry().unwrap()).is_empty());
             game.scenes.get_mut("board").unwrap().objects[0]
                 .components
                 .insert("mesh".into(), serde_json::json!({"path":reference}));
@@ -2665,11 +2678,6 @@ mod tests {
             .collect::<BTreeSet<_>>();
         assert_eq!(removed.len(), 1);
         crate::game_ui::remove_execution_nodes(&mut game.execution, &removed);
-        assert_eq!(
-            authored.custom_sources.len(),
-            1,
-            "The unchanged generated controller remains active"
-        );
         let original = serde_json::to_vec(&authored).unwrap();
         let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
         select_player_assets(&mut runtime, &backend).unwrap();
@@ -2687,7 +2695,7 @@ mod tests {
             .collect::<Vec<_>>();
         println!(
             "{}",
-            serde_json::json!({"native_features":features,"retained_cues":retained_cues,"custom_sources":runtime.custom_sources.keys().collect::<Vec<_>>() })
+            serde_json::json!({"native_features":features,"retained_cues":retained_cues })
         );
         assert!(
             retained_cues.is_empty(),
@@ -2742,63 +2750,6 @@ mod tests {
     }
 
     #[test]
-    fn v053_changed_or_unknown_and_root_readers_keep_the_complete_declared_library() {
-        let backend = backend_root();
-        for case in ["changed-byte", "unknown-code", "root-reader"] {
-            let mut authored = v053_audio_fixture(true);
-            match case {
-                "changed-byte" => authored
-                    .custom_sources
-                    .values_mut()
-                    .next()
-                    .unwrap()
-                    .push(' '),
-                "unknown-code" => {
-                    *authored.custom_sources.values_mut().next().unwrap() =
-                        "fn update(_ctx: &mut ScriptContext) {}\n".into()
-                }
-                _ => {
-                    let root =
-                        module_engine_core::demo_document(module_engine_core::WorldKind::Ecs);
-                    authored.root.nodes.extend(
-                        root.root
-                            .nodes
-                            .into_iter()
-                            .filter(|node| matches!(node.id.as_str(), "clock" | "base" | "speed")),
-                    );
-                    authored
-                        .root
-                        .edges
-                        .extend(root.root.edges.into_iter().filter(|edge| {
-                            matches!(edge.from_node.as_str(), "clock" | "base" | "speed")
-                        }));
-                    authored.custom_sources.extend(root.custom_sources);
-                }
-            }
-            let original = serde_json::to_vec(&authored).unwrap();
-            let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
-            select_player_assets(&mut runtime, &backend).unwrap();
-            assert_eq!(runtime.asset_manifest, authored.asset_manifest, "{case}");
-            assert!(
-                !selected_features(&runtime, &backend)
-                    .unwrap()
-                    .contains("audio")
-            );
-            assert_eq!(serde_json::to_vec(&authored).unwrap(), original);
-            let files = prepare_files(&runtime, runtime.game.as_ref().unwrap(), &backend, &backend)
-                .unwrap();
-            assert_eq!(
-                files
-                    .values()
-                    .filter(|file| file.relative.ends_with(".wav"))
-                    .count(),
-                4,
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
     fn v053_live_audio_and_explicit_dependencies_are_preserved() {
         let backend = backend_root();
         let mut active =
@@ -2848,20 +2799,20 @@ mod tests {
     }
 
     #[test]
-    fn v053_team_and_no_custom_projections_use_the_same_resource_contract() {
+    fn v053_team_and_native_projections_use_the_same_resource_contract() {
         let backend = backend_root();
         let authored = v053_audio_fixture(true);
         let before = serde_json::to_vec(&authored).unwrap();
-        for no_custom in [false, true] {
+        for without_controller in [false, true] {
             let mut source = module_engine_core::prepare_team_document(&authored);
-            if no_custom {
+            if without_controller {
                 let game = source.game.as_mut().unwrap();
                 let ids = game
                     .execution
                     .stages
                     .iter()
                     .flat_map(|stage| &stage.nodes)
-                    .filter(|node| node.module == "custom.rust.update")
+                    .filter(|node| node.module == "game.interaction-feedback")
                     .map(|node| node.id.clone())
                     .collect();
                 crate::game_ui::remove_execution_nodes(&mut game.execution, &ids);
@@ -2888,105 +2839,10 @@ mod tests {
     }
 
     #[test]
-    fn v053_known_custom_keeps_author_data_and_dependencies_with_cue_aliases() {
-        let backend = backend_root();
-        for active in [false, true] {
-            for asset_ids in [false, true] {
-                let folder = fixture();
-                let resources = folder.join("resources");
-                let mut authored = v053_audio_fixture(!active);
-                let mut manifest = AssetManifest::from_value(&authored.asset_manifest).unwrap();
-                for entry in manifest.assets.values() {
-                    let destination = resources.join(&entry.path);
-                    fs::create_dir_all(destination.parent().unwrap()).unwrap();
-                    fs::copy(backend.join(&entry.path), destination).unwrap();
-                }
-                fs::create_dir_all(resources.join("assets/data")).unwrap();
-                fs::write(
-                    resources.join("assets/data/project.txt"),
-                    b"selected project data",
-                )
-                .unwrap();
-                fs::write(
-                    resources.join("assets/data/library.wav"),
-                    b"ordinary authored data, not a cue",
-                )
-                .unwrap();
-                manifest
-                    .register("project-data", "assets/data/project.txt", &resources)
-                    .unwrap();
-                manifest
-                    .register("other-wav", "assets/data/library.wav", &resources)
-                    .unwrap();
-                let required = manifest.assets["cue-0"].path.clone();
-                manifest
-                    .register("cue-alias", &required, &resources)
-                    .unwrap();
-                manifest
-                    .assets
-                    .get_mut("project-data")
-                    .unwrap()
-                    .dependencies
-                    .push("cue-alias".into());
-                if asset_ids {
-                    for cue in authored.game.as_mut().unwrap().audio_cues.values_mut() {
-                        let id = manifest
-                            .assets
-                            .iter()
-                            .find(|(_, entry)| entry.path == *cue)
-                            .unwrap()
-                            .0;
-                        *cue = format!("asset://{id}");
-                    }
-                }
-                authored.asset_manifest = serde_json::to_value(manifest).unwrap();
-                let before = serde_json::to_vec(&authored).unwrap();
-                let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
-                prepare_player_assets(&mut runtime, &resources, &backend).unwrap();
-                let retained = AssetManifest::from_value(&runtime.asset_manifest).unwrap();
-                assert!(retained.assets.contains_key("project-data"));
-                assert!(retained.assets.contains_key("other-wav"));
-                assert!(retained.assets.contains_key("cue-alias"));
-                let plan = prepare_files(
-                    &runtime,
-                    runtime.game.as_ref().unwrap(),
-                    &resources,
-                    &backend,
-                )
-                .unwrap();
-                assert_eq!(
-                    fs::read(&plan["assets/data/project.txt"].source).unwrap(),
-                    b"selected project data"
-                );
-                assert!(plan.contains_key("assets/data/library.wav"));
-                assert!(plan.contains_key(&required));
-                let cue_files = plan
-                    .keys()
-                    .filter(|path| path.starts_with("assets/audio/"))
-                    .count();
-                assert_eq!(cue_files, if active { 4 } else { 1 });
-                assert_eq!(
-                    selected_features(&runtime, &backend)
-                        .unwrap()
-                        .contains("audio"),
-                    active
-                );
-                assert_eq!(serde_json::to_vec(&authored).unwrap(), before);
-            }
-        }
-    }
-
-    #[test]
-    fn v053_no_scheduled_custom_keeps_the_existing_unused_missing_asset_policy() {
+    fn v053_native_only_keeps_the_existing_unused_missing_asset_policy() {
         let backend = backend_root();
         let authored = crate::runtime_delivery::tests::software_with_inactive_vulkan();
         let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
-        let composition = crate::host::composition_at(&backend).unwrap();
-        assert!(script_ids(runtime.game.as_ref().unwrap(), &composition.modules).is_empty());
-        assert!(
-            !runtime.custom_sources.is_empty(),
-            "Retained root scalar is not a game worker"
-        );
         runtime.asset_manifest = serde_json::json!({"schema_version":1,"assets":{
             "unused":{"path":"v053-missing-unused.dat","sha256":"0".repeat(64),"dependencies":[]}
         }});
@@ -2998,13 +2854,12 @@ mod tests {
                 .assets
                 .is_empty()
         );
-        assert_eq!(runtime.custom_sources, before.custom_sources);
         assert_eq!(runtime.root, before.root);
         assert_eq!(runtime.engine_lock, before.engine_lock);
     }
 
     #[test]
-    fn v053_owner_proven_pruning_rejects_a_backend_case_alias_before_compilation() {
+    fn v053_native_pruning_rejects_a_backend_case_alias_before_compilation() {
         let backend = backend_root();
         let folder = fixture();
         let resources = folder.join("resources");
@@ -3022,7 +2877,7 @@ mod tests {
         bind_include_source(&mut document, "#include \"forward.hlsl\"\n");
         let before = serde_json::to_vec(&document).unwrap();
         let destination = folder.join("player");
-        let error = export(&document, &resources, &backend, &backend, &destination).unwrap_err();
+        let error = export(&document, &resources, &backend, &destination).unwrap_err();
         assert!(error.contains("collide"), "{error}");
         assert!(!destination.exists());
         assert_eq!(serde_json::to_vec(&document).unwrap(), before);
@@ -3044,7 +2899,10 @@ mod tests {
             "LICENSE-MIT",
             "third-party-licenses.TXT",
             ".spirv/cache.spv",
+            "SPIRV.json",
             "scripts/game-controller/worker.exe",
+            "assets/source.RS",
+            "assets/Cargo.toml",
             ".module-engine-package.json",
         ] {
             let folder = fixture();
@@ -3059,7 +2917,7 @@ mod tests {
             let mut document = no_resource_document();
             document.asset_manifest = serde_json::to_value(manifest).unwrap();
             let destination = folder.join("player");
-            let error = export(&document, &assets, &backend, &backend, &destination).unwrap_err();
+            let error = export(&document, &assets, &backend, &destination).unwrap_err();
             assert!(error.contains("generated/control paths"), "{path}: {error}");
             assert!(
                 !destination.exists(),
@@ -3119,7 +2977,7 @@ mod tests {
             fs::read_to_string(&plan["assets/data/only-here.txt"].source).unwrap(),
             "owned by selected project"
         );
-        assert!(plan["assets/gpu/forward.hlsl"].source.starts_with(&backend));
+        assert!(!plan.contains_key("assets/gpu/forward.hlsl"));
         assert!(
             !resources.join("assets/gpu").exists(),
             "GPU source must not be taken from the resource root"
@@ -3146,7 +3004,7 @@ mod tests {
         document.asset_manifest = serde_json::to_value(manifest).unwrap();
         let destination = folder.join("case-player");
         assert!(
-            export(&document, &resources, &backend, &backend, &destination)
+            export(&document, &resources, &backend, &destination)
                 .unwrap_err()
                 .contains("collide")
         );
@@ -3166,7 +3024,7 @@ mod tests {
         bind_include_source(&mut document, "#include \"forward.hlsl\"\n");
         let destination = folder.join("backend-player");
         assert!(
-            export(&document, &resources, &backend, &backend, &destination)
+            export(&document, &resources, &backend, &destination)
                 .unwrap_err()
                 .contains("collide")
         );

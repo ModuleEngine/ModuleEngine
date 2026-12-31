@@ -6,7 +6,7 @@ use std::path::Path;
 pub fn run(
     document: &GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     folder: &Path,
 ) -> Result<serde_json::Value, String> {
     verification::run(
@@ -17,7 +17,7 @@ pub fn run(
         },
         document,
         root,
-        compile_root,
+        native_root,
         folder,
     )
 }

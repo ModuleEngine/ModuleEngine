@@ -91,7 +91,11 @@ pub fn independent_activity(
         "Fresh Puzzle fixture has an unexpected execution schedule",
     )?;
     require(
-        game.audio_cues.is_empty() && document.custom_sources.is_empty(),
+        game.audio_cues.is_empty()
+            && serde_json::to_value(document)
+                .map_err(|e| e.to_string())?
+                .get("custom_sources")
+                .is_none(),
         "Puzzle preset contains audio cues or Custom source instances",
     )?;
     require(
@@ -146,7 +150,6 @@ pub fn hosted_workflow(
 ) -> Result<(Value, GameState, Vec<u8>), String> {
     let mut host = (environment.build)(document.clone(), asset_root, backend, kind)?;
     host.set_detailed_stats(true);
-    require(host.slots.is_empty(), "Puzzle initialized a Custom worker")?;
     require(
         host.presentation_id() == Some("puzzle.presentation"),
         "Puzzle presentation contribution was not selected",
@@ -267,7 +270,7 @@ pub fn hosted_workflow(
     )
     .map_err(|error| error.to_string())?;
     Ok((
-        json!({"world":format!("{kind:?}"),"presentation":host.presentation_id(),"initial_render":initial_frame.stats,"solved_render":solved_frame.stats,"edited_cell_size_applied_to_world":true,"blocked_move_preserved_turns":true,"solution_turns":5,"turn_limit_failure_turns":8,"halted_input_ignored":true,"restart_after_solve_and_failure":true,"authored_game_unchanged":true,"custom_workers":0}),
+        json!({"world":format!("{kind:?}"),"presentation":host.presentation_id(),"initial_render":initial_frame.stats,"solved_render":solved_frame.stats,"edited_cell_size_applied_to_world":true,"blocked_move_preserved_turns":true,"solution_turns":5,"turn_limit_failure_turns":8,"halted_input_ignored":true,"restart_after_solve_and_failure":true,"authored_game_unchanged":true}),
         solved,
         solved_frame.rgba,
     ))

@@ -10,11 +10,11 @@ use crate::{VulkanError, instance::InstanceLifetime};
 #[cfg(test)]
 use crate::{compiler::compile_hlsl, graph::build_plan};
 use crate::{
-    compiler::{PassShader, compile_hlsl_at, verify_resident_vertex, verify_shader},
+    compiler::{PassShader, Shaders, verify_resident_vertex, verify_shader},
     geometry,
     graph::{Pass, PassRole, PassState, Plan, StateResource, build_metadata_plan, build_plan_at},
     profiling::{PendingTimings, TimestampCapture, TimestampPool},
-    shader_library::{CULLED_VERTEX, RESIDENT_VERTEX, Shader},
+    shader_library::{CULLED_VERTEX, RESIDENT_VERTEX},
 };
 use ash::vk;
 use gpu_allocator::vulkan::AllocationScheme;
@@ -626,6 +626,25 @@ struct RenderDevice {
     timestamp_valid_bits: u32,
 }
 
+impl RenderDevice {
+    fn producer_slots(&self) -> usize {
+        if self.capabilities.use_modern_device() {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn graphics_queue(&self) -> vk::Queue {
+        // SAFETY: Selection always requests queue zero of this graphics family.
+        unsafe {
+            self.context
+                .device
+                .get_device_queue(self.capabilities.graphics_family, 0)
+        }
+    }
+}
+
 /// The window and its Scene/Game producers share this logical device and queues.
 #[derive(Clone)]
 pub struct WindowTarget {
@@ -716,6 +735,7 @@ impl module_engine_core::GpuFrame for WindowFrame {
 
 pub struct VulkanRenderer {
     resource_root: std::path::PathBuf,
+    shaders: Shaders,
     context: Arc<DeviceLifetime>,
     instance: ash::Instance,
     device: ash::Device,
@@ -824,17 +844,21 @@ impl VulkanRenderer {
         resource_root: std::path::PathBuf,
         enable_meshlets: bool,
     ) -> Result<Self, VulkanError> {
-        Self::new_with_instance(
-            resource_root,
+        let selected = RenderDevice::create(
             Arc::new(InstanceLifetime::new(&[])?),
             enable_meshlets,
             #[cfg(feature = "window-surface")]
             None,
-        )
+        )?;
+        let trace = std::env::var_os("MODULE_ENGINE_VULKAN_TRACE")
+            .map(|_| NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed));
+        Self::on_device(resource_root, &selected, enable_meshlets, trace)
     }
+}
 
-    fn new_with_instance(
-        resource_root: std::path::PathBuf,
+impl RenderDevice {
+    // Creating a presentation device must not open a game graph or its shader catalog.
+    fn create(
         owner: Arc<InstanceLifetime>,
         enable_meshlets: bool,
         #[cfg(feature = "window-surface")] surface: Option<&editor_spike::Surface>,
@@ -844,8 +868,6 @@ impl VulkanRenderer {
         // info valid through the call, and retained instance/device owners for the resulting
         // handles.
         unsafe {
-            let trace = std::env::var_os("MODULE_ENGINE_VULKAN_TRACE")
-                .map(|_| NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed));
             let instance = owner.raw.clone();
             let candidates = instance
                 .enumerate_physical_devices()
@@ -1002,23 +1024,25 @@ impl VulkanRenderer {
                 device,
                 queue_access: Default::default(),
             });
-            let selected = RenderDevice {
+            Ok(Self {
                 meshlets: enable_meshlets,
                 context,
                 physical,
                 capabilities,
                 timestamp_valid_bits,
-            };
-            Self::on_device(resource_root, &selected, enable_meshlets, trace)
+            })
         }
     }
+}
 
+impl VulkanRenderer {
     fn on_device(
         resource_root: std::path::PathBuf,
         selected: &RenderDevice,
         _enable_meshlets: bool,
         trace: Option<u64>,
     ) -> Result<Self, VulkanError> {
+        let shaders = Shaders::new(&resource_root)?;
         let RenderDevice {
             context,
             physical,
@@ -1046,7 +1070,7 @@ impl VulkanRenderer {
                 .then(|| MaterialLayout::new(&context, capabilities.max_material_anisotropy))
                 .transpose()?
                 .map(Arc::new);
-            let queue = device.get_device_queue(family, 0);
+            let queue = selected.graphics_queue();
             #[cfg(debug_assertions)]
             eprintln!(
                 "Vulkan debug device: {name}, type={:?}, API={}.{}.{}, driver={:#x}, queue={family}",
@@ -1090,7 +1114,7 @@ impl VulkanRenderer {
                 .then(|| DeviceAllocator::new(&context, &instance, physical))
                 .transpose()?;
             let mut slots = Vec::new();
-            for _ in 0..if modern { 2 } else { 1 } {
+            for _ in 0..selected.producer_slots() {
                 slots.push(FrameSlot {
                     pools: FramePools::new(
                         &context,
@@ -1162,6 +1186,7 @@ impl VulkanRenderer {
                 prepared: None,
                 diagnostics: vec![],
                 resource_root,
+                shaders,
                 next_ticket: 0,
                 producer_error: None,
                 detailed_stats: true,
@@ -2073,15 +2098,23 @@ impl VulkanRenderer {
                 (true, _) => PassShader::Indexed,
                 (false, _) => PassShader::Compatibility,
             };
-            let input = variant.input(pass);
-            let (source, profile) = (input.source.as_ref(), input.profile);
+            let (_, profile) = variant.entry_profile(pass);
+            #[cfg(not(feature = "bench"))]
+            let shader = self.shaders.pass(variant, pass)?;
             #[cfg(feature = "bench")]
-            let (source, profile) = if geometry.meshlets() {
-                (meshlet_probe::SOURCE, "ps_6_5")
+            let (shader, profile) = if geometry.meshlets() {
+                (
+                    crate::compiler::compile_hlsl_at(
+                        &self.resource_root,
+                        meshlet_probe::SOURCE,
+                        &pass.manifest.entry,
+                        "ps_6_5",
+                    )?,
+                    "ps_6_5",
+                )
             } else {
-                (source, profile)
+                (self.shaders.pass(variant, pass)?, profile)
             };
-            let shader = compile_hlsl_at(&self.resource_root, source, input.entry, profile)?;
             #[cfg(feature = "bench")]
             if geometry.meshlets() {
                 crate::compiler::verify_meshlet_fragment(pass, &shader.words)?;
@@ -2095,25 +2128,18 @@ impl VulkanRenderer {
                 } else {
                     PassShader::Indexed
                 };
-                let input = other.input(pass);
-                let artifact =
-                    compile_hlsl_at(&self.resource_root, &input.source, input.entry, profile)?;
+                let artifact = self.shaders.pass(other, pass)?;
                 other.verify(pass, &artifact.words)?;
             }
             // Compile geometry stages before allocating Vulkan handles.
             let mut geometry_artifacts = Vec::with_capacity(2);
             if !compute && !geometry.meshlets() {
-                let Shader {
-                    mut source,
-                    entry,
-                    profile,
-                } = pass.vertex_shader();
-                match geometry {
-                    Geometry::Culled => source = CULLED_VERTEX.source,
-                    Geometry::Resident => source = RESIDENT_VERTEX.source,
-                    _ => {}
-                }
-                let artifact = compile_hlsl_at(&self.resource_root, source, entry, profile)?;
+                let (entry, profile) = PassShader::Vertex.entry_profile(pass);
+                let artifact = match geometry {
+                    Geometry::Culled => self.shaders.fixed(CULLED_VERTEX)?,
+                    Geometry::Resident => self.shaders.fixed(RESIDENT_VERTEX)?,
+                    _ => self.shaders.pass(PassShader::Vertex, pass)?,
+                };
                 if geometry != Geometry::Expanded {
                     verify_resident_vertex(&artifact.words, geometry == Geometry::Culled)?;
                 } else {
@@ -2127,7 +2153,7 @@ impl VulkanRenderer {
                     (vk::ShaderStageFlags::TASK_EXT, "mainTask", "as_6_5"),
                     (vk::ShaderStageFlags::MESH_EXT, "mainMesh", "ms_6_5"),
                 ] {
-                    let artifact = compile_hlsl_at(
+                    let artifact = crate::compiler::compile_hlsl_at(
                         &self.resource_root,
                         meshlet_probe::SOURCE,
                         entry,
@@ -6553,18 +6579,43 @@ struct Config { float4 camera[4]; float4 values[4]; };
                 baseline = Some(frame.rgba);
             }
         }
-        assert!(source.contains("0.0833"));
-        let changed = BTreeMap::from([("eol-fxaa".into(), source.replacen("0.0833", "0.1833", 1))]);
+        let mut missing = graph.clone();
+        missing
+            .nodes
+            .iter_mut()
+            .find(|node| node.module == "gpu.custom")
+            .unwrap()
+            .params["source_id"] = serde_json::json!("unbound");
         let error = VulkanRenderer::new_at(package.clone())
             .unwrap()
-            .prepare(&graph, &changed)
+            .prepare(&missing, &BTreeMap::new())
             .unwrap_err();
         assert!(
             error.to_string().contains("Precompiled Player shader")
                 && error.to_string().contains("re-export"),
             "{error}"
         );
-        let key = crate::compiler::shader_key(&package, &source, "main", "cs_6_0").unwrap();
+        let mut sealed = VulkanRenderer::new_at(package.clone()).unwrap();
+        let rendered = sealed
+            .render(
+                &scene,
+                Camera::default(),
+                96,
+                72,
+                &graph,
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )
+            .unwrap();
+        assert_eq!(Some(rendered.rgba), baseline);
+        drop(sealed);
+        let key = crate::compiler::shader_key(
+            &crate::compiler::resource_root(),
+            &source,
+            "main",
+            "cs_6_0",
+        )
+        .unwrap();
         std::fs::remove_file(package.join(format!(".spirv/{key}.spv"))).unwrap();
         let error = VulkanRenderer::new_at(package.clone())
             .unwrap()
@@ -6775,7 +6826,7 @@ struct Config { float4 camera[4]; float4 values[4]; };
             assert_eq!(renderer.last_frame_work().unwrap().atlas_upload_bytes, 0);
         }
         drop(renderer);
-        let plan = build_plan_at(&graph, &sources, &package).unwrap();
+        let plan = build_plan_at(&graph, &sources, &root).unwrap();
         let pass = plan
             .passes
             .iter()
@@ -6787,8 +6838,8 @@ struct Config { float4 camera[4]; float4 values[4]; };
             PassShader::Compatibility
         };
         let input = variant.input(pass);
-        let key = crate::compiler::shader_key(&package, &input.source, input.entry, input.profile)
-            .unwrap();
+        let key =
+            crate::compiler::shader_key(&root, &input.source, input.entry, input.profile).unwrap();
         std::fs::remove_file(package.join(format!(".spirv/{key}.spv"))).unwrap();
         assert!(
             VulkanRenderer::new_at(package.clone())
@@ -6827,6 +6878,13 @@ fn pipeline_key(pass: &Pass) -> String {
     pass.lighting_model.hash(&mut h);
     if let Some(state) = pass.state() {
         state.hash(&mut h);
+    }
+    pass.module.hash(&mut h);
+    if pass.is_custom() {
+        pass.params
+            .get("source_id")
+            .and_then(|v| v.as_str())
+            .hash(&mut h);
     }
     pass.source.hash(&mut h);
     pass.dependency_hash.hash(&mut h);

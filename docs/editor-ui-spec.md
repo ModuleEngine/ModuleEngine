@@ -121,7 +121,7 @@ toolbar owns viewport-specific actions such as Focus game and visible input
 focus/session status. This is a target mockup layout, not a native refactor.
 
 Project File keeps Apply file and Discard draft locally; Save Project stays in
-the shared shell/File menu. Apply Rust/HLSL, Apply schedule, Apply level,
+the shared shell/File menu. Apply HLSL, Apply schedule, Apply level,
 component Apply, checkpoints and merge resolution have distinct targets or
 transactions and must not be removed by matching labels to global Save.
 
@@ -390,7 +390,7 @@ that this editor already supports independent native panels. Embedded fallback,
 shared state, resource registration, focus and close persistence need explicit
 design and native checks. Prefer event-driven repaint and independent windows
 where supported; inspect actual integration before choosing an API. Do not
-double-render all views per input event or wait for GPU/Custom on the UI thread.
+double-render all views per input event or wait for GPU/native tick on the UI thread.
 
 Keep authored/Play data separation, exact JSON and unknown payloads, stable
 asset/module/area IDs, Full/Team restrictions, optional-feature absence and

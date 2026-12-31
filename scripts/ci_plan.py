@@ -122,7 +122,7 @@ def read_package_manifest(oid):
     manifest = json.loads(git_blob(oid).decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(manifest, dict) or set(manifest) != {
         "schema_version", "engine_version", "profile", "files", "module_sources",
-        "gameplay_source_ids", "blueprint_hash", "sdk_files", "backend_files",
+        "blueprint_hash", "backend_files",
     }:
         raise ValueError("Unknown package manifest fields")
     schema = manifest["schema_version"]
@@ -131,10 +131,9 @@ def read_package_manifest(oid):
     if (type(schema) is not int or schema != 1 or not isinstance(manifest["engine_version"], str)
             or manifest["profile"] not in ("full", "team")
             or (blueprint is not None and not isinstance(blueprint, str))
-            or not strings(manifest["gameplay_source_ids"])
             or not isinstance(modules, dict) or not all(strings(paths) for paths in modules.values())):
         raise ValueError("Unknown package manifest shape")
-    for field in ("files", "sdk_files", "backend_files"):
+    for field in ("files", "backend_files"):
         pins = manifest[field]
         if not isinstance(pins, dict) or not all(isinstance(pin, str) and SHA256.fullmatch(pin)
                                                   for pin in pins.values()):
@@ -160,13 +159,12 @@ def derived_pins(changes, policy_paths, document_path_changes):
     paths = changes.keys() - {PACKAGE_MANIFEST}
     try:
         before, after = map(read_package_manifest, manifest_blobs)
-        pin_fields = ("sdk_files", "backend_files") if before["profile"] == "full" else ("sdk_files",)
+        # Only source Full packages seal documentation. An old script SDK
+        # field, a source pin or a Team manifest change requires code checks.
+        if before["profile"] != "full" or paths.intersection(before["files"]):
+            return False
+        pin_fields = ("backend_files",)
         if any(before[field] != after[field] for field in before.keys() - set(pin_fields)):
-            return False
-        if paths.intersection(before["files"]) or (
-                "backend_files" not in pin_fields and paths.intersection(before["backend_files"])):
-            return False
-        if document_path_changes and before["profile"] != "full":
             return False
         updated = set()
         for field in pin_fields:
@@ -245,7 +243,7 @@ def affected_profile(base, registry, by_id):
         "module-engine-editor": ("crates/editor/", "crates/editor-composition/", "crates/game-ui/",
                                  "crates/native-ui/", "crates/engine-content/", "crates/project-tools/"),
         "module-engine-player": ("crates/player/", "examples/native-game/", "crates/game-ui/"),
-        "module-engine-script": ("crates/runtime-script/", "crates/custom-rust/"),
+        "module-engine-jobs": ("crates/jobs/",),
         "module-engine-host": ("crates/game-kit/", "crates/engine-content/"),
         "module-engine-host-services": ("crates/host-services/",),
         "module-engine-arpg": ("crates/gameplay-arpg/",),
@@ -264,7 +262,8 @@ def affected_profile(base, registry, by_id):
         "crates/physics-aabb/": physics,
         "crates/physics-rapier/": physics,
         "crates/engine-content/": ("content-cpu",),
-        "crates/custom-rust/": ("custom-cpu",),
+        "crates/jobs/": ("native-jobs-cpu",),
+        "crates/example-two-arenas/": ("native-physics-cpu",),
         "crates/game-kit/": ("game-kit-cpu", *garden),
         "crates/project-g1/": garden,
         "examples/native-game/": (*garden, *host),

@@ -235,7 +235,6 @@ fn new_host(fixture: &Fixture, mute_audio: bool) -> Result<module_engine_host::G
         fixture.document.clone(),
         &fixture.output,
         &fixture.backend,
-        Some(&fixture.backend),
         world,
     );
     #[cfg(feature = "mf-hot-path-probe")]

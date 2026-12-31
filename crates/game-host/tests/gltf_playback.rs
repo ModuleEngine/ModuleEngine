@@ -20,7 +20,6 @@ const OBJECT: u64 = 1;
 
 fn host(root: &Path, project: &Path, path: &str) -> (GameHost, String) {
     let mut document = demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     document.root.nodes.retain(|node| {
         matches!(
             node.id.as_str(),
@@ -84,10 +83,8 @@ fn host(root: &Path, project: &Path, path: &str) -> (GameHost, String) {
         HostOptions {
             asset_root: project.into(),
             backend_root: Some(root.into()),
-            compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
-            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

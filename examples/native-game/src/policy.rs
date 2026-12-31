@@ -27,20 +27,12 @@ pub fn accept_package(
 }
 
 pub fn accept(document: &GraphDocument) -> Result<(), String> {
-    if !document.custom_sources.is_empty() {
-        return Err("Native Garden rejects Custom Rust source data".into());
-    }
+    module_engine_core::validate_native_only_document(document)?;
     fn walk(graph: &Graph, depth: usize) -> Result<(), String> {
         if depth > 128 {
             return Err("Native Garden graph nesting exceeds application limit".into());
         }
         for node in &graph.nodes {
-            if node.module == "custom.rust" {
-                return Err(format!(
-                    "Native Garden rejects Custom Rust node {}",
-                    node.id
-                ));
-            }
             if let Some(child) = &node.subgraph {
                 walk(child, depth + 1)?;
             }
@@ -131,7 +123,6 @@ mod tests {
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../tests/fixtures/garden-policy.json")).unwrap();
         let mut d = module_engine_core::demo_document(module_engine_core::WorldKind::Ecs);
-        d.custom_sources.clear();
         d.root = serde_json::from_value(fixture["root"].clone()).unwrap();
         let mut game = module_engine_g1::project();
         game.execution = serde_json::from_value(fixture["execution"].clone()).unwrap();
@@ -182,11 +173,9 @@ mod tests {
             assert!(accept(&changed).is_err());
             assert_eq!(before, changed);
         }
-        let mut changed = d.clone();
-        changed
-            .custom_sources
-            .insert("unused".into(), "fn main(){}".into());
-        assert!(accept(&changed).is_err());
+        let mut encoded = serde_json::to_value(&d).unwrap();
+        encoded["custom_sources"] = serde_json::json!({"unused": "fn main(){}"});
+        assert!(serde_json::from_value::<GraphDocument>(encoded).is_err());
         let mut changed = d;
         changed.root.nodes.push(module_engine_core::Node {
             id: "nested".into(),

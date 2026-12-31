@@ -1,4 +1,4 @@
-//! Cross-package acceptance of Two Arenas, the host, native Rapier, and Custom.
+//! Cross-package acceptance of Two Arenas, the host, Rapier and native systems.
 use module_engine_arpg::{GameStateExt, GameStatus};
 use module_engine_core::{
     CompositionContext, ExecutableSystem, GameInput, GraphDocument, ModuleRegistry,
@@ -32,7 +32,7 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-fn headless(mut document: GraphDocument, systems: SystemRegistry, compile: bool) -> GameHost {
+fn headless(mut document: GraphDocument, systems: SystemRegistry) -> GameHost {
     // The stock content and schedule are used without a window. Connect the
     // canonical ECS explicitly and capture fresh fixture pins through Core.
     document.root.nodes.retain(|node| node.id == "world");
@@ -48,22 +48,16 @@ fn headless(mut document: GraphDocument, systems: SystemRegistry, compile: bool)
         .unwrap()
         .apply_to(&mut document);
     let root = root();
-    let mut script_runtimes = module_engine_script::ScriptRuntimeRegistry::default();
-    if compile {
-        module_engine_script::install_rust_runtime(&mut script_runtimes).unwrap();
-    }
     GameHost::build(
         document,
         composition,
         HostOptions {
-            asset_root: root.clone(),
+            asset_root: root,
             backend_root: None,
-            compile_root: compile.then_some(root),
             render: RenderMode::Headless {
                 world_node: "world".into(),
             },
             services: Default::default(),
-            script_runtimes,
             services_enabled: false,
         },
         None,
@@ -71,28 +65,26 @@ fn headless(mut document: GraphDocument, systems: SystemRegistry, compile: bool)
     .unwrap()
 }
 
-fn fixture_host(flag: Arc<AtomicBool>, custom: bool) -> GameHost {
+fn fixture_host(flag: Arc<AtomicBool>, probes: bool) -> GameHost {
     let mut registry = SystemRegistry::builtin();
     install(&mut registry).unwrap();
     let mut document = module_engine_core::demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     let mut nodes = vec![physics_node(), register_reject(&mut registry, flag)];
-    if custom {
-        install_custom(&mut registry);
-        document
-            .custom_sources
-            .insert("physics-probe".into(), PROBE.into());
-        nodes.insert(0, custom_node("probe-before", "physics-probe"));
-        nodes.insert(2, custom_node("probe-after", "physics-probe"));
+    if probes {
+        install_query(&mut registry, "fixture.queries", |_| {
+            Ok(Box::new(QueryProbe))
+        });
+        nodes.insert(0, probe_node("probe-before", "fixture.queries"));
+        nodes.insert(2, probe_node("probe-after", "fixture.queries"));
     }
     document.game = Some(fixture(nodes));
-    headless(document, registry, custom)
+    headless(document, registry)
 }
 
-fn rollback_and_retry(custom: bool) {
+fn rollback_and_retry(probes: bool) {
     let reject = Arc::new(AtomicBool::new(false));
-    let mut candidate = fixture_host(reject.clone(), custom);
-    let mut expected = fixture_host(Arc::new(AtomicBool::new(false)), custom);
+    let mut candidate = fixture_host(reject.clone(), probes);
+    let mut expected = fixture_host(Arc::new(AtomicBool::new(false)), probes);
     let input = GameInput::default();
     let mut collision_rejected = false;
     let mut rejected_ticks = 0;
@@ -127,13 +119,13 @@ fn rollback_and_retry(custom: bool) {
         collision_rejected && rejected_ticks >= 6,
         "late rejection must cover checkpoints and a collision tick"
     );
-    if custom {
+    if probes {
         let events = candidate.session.events();
         let state = events
             .iter()
             .find(|event| event.name == "fixture.physics")
             .unwrap();
-        assert!(state.payload["runs"].as_u64().unwrap() >= 70);
+        assert_eq!(state.payload["runs"].as_u64(), Some(75));
         assert_eq!(state.payload["ray"]["object"].as_u64(), Some(BALL));
         assert!(
             events
@@ -188,9 +180,8 @@ fn thin_wall_host(move_wall: Arc<AtomicBool>, reject: Arc<AtomicBool>) -> GameHo
         ),
     ];
     let mut document = module_engine_core::demo_document(WorldKind::Ecs);
-    document.custom_sources.clear();
     document.game = Some(project);
-    headless(document, registry, false)
+    headless(document, registry)
 }
 
 #[test]
@@ -250,10 +241,8 @@ fn game_host_late_commit_rejects_the_solver_and_retry_preserves_contacts() {
 }
 
 #[test]
-#[ignore = "compiles and runs actual Custom Rust physics consumers through GameHost"]
-fn custom_rust_queries_share_the_physics_step_and_rollback() {
+fn native_queries_share_the_physics_step_and_rollback() {
     rollback_and_retry(true);
-    arpg_frame_through_physics_and_custom_replays_portable_boundaries();
 }
 
 struct PortableFence;
@@ -271,19 +260,25 @@ fn arpg_bridge_host(reject: Arc<AtomicBool>, force_portable: bool) -> GameHost {
     let mut registry = SystemRegistry::builtin();
     install(&mut registry).unwrap();
     module_engine_arpg::install(&mut registry).unwrap();
-    install_custom(&mut registry);
+    install_query(&mut registry, "fixture.bridge", |_| {
+        Ok(Box::new(FrameBridge))
+    });
     let mut document =
         crate::document_with_rapier(module_engine_core::demo_document(WorldKind::Ecs));
     let stages = &mut document.game.as_mut().unwrap().execution.stages;
-    let mut custom = stages.pop().unwrap();
-    assert_eq!(custom.nodes[0].module, "custom.rust.update");
+    let mut bridge = stages.pop().unwrap();
+    assert_eq!(
+        bridge.nodes[0].module,
+        module_engine_arpg::manifest::FEEDBACK.module
+    );
+    bridge.nodes[0] = probe_node("game-controller", "fixture.bridge");
     let physics = stages
         .iter()
         .position(|stage| stage.nodes[0].module == MODULE_ID)
         .unwrap();
-    custom.nodes[0].after = vec!["physics".into()];
-    stages[physics + 1].nodes[0].after = vec![custom.nodes[0].id.clone()];
-    stages.insert(physics + 1, custom);
+    bridge.nodes[0].after = vec!["physics".into()];
+    stages[physics + 1].nodes[0].after = vec![bridge.nodes[0].id.clone()];
+    stages.insert(physics + 1, bridge);
     if force_portable {
         register(&mut registry, "fixture.frame_fence", |_| {
             Ok(Box::new(PortableFence))
@@ -300,13 +295,11 @@ fn arpg_bridge_host(reject: Arc<AtomicBool>, force_portable: bool) -> GameHost {
         name: "Late commit".into(),
         nodes: vec![register_reject(&mut registry, reject)],
     });
-    document
-        .custom_sources
-        .insert("game-controller".into(), ARPG_BRIDGE.into());
-    headless(document, registry, true)
+    headless(document, registry)
 }
 
-fn arpg_frame_through_physics_and_custom_replays_portable_boundaries() {
+#[test]
+fn arpg_frame_through_physics_and_native_motion_replays_portable_boundaries() {
     let reject = Arc::new(AtomicBool::new(false));
     let mut candidate = arpg_bridge_host(reject.clone(), false);
     let mut reference = arpg_bridge_host(Arc::new(AtomicBool::new(false)), true);
@@ -357,37 +350,53 @@ fn arpg_frame_through_physics_and_custom_replays_portable_boundaries() {
     }
     assert!(
         player_hit,
-        "native combat must use the input intent and the Custom-updated target pose"
+        "native combat must use the input intent and the updated target pose"
     );
     println!(
-        "ArpgFrame bridge: identical boundary/retry state and events, real Rapier hits and Custom motion"
+        "ArpgFrame bridge: identical boundary/retry state and events, real Rapier hits and native motion"
     );
 }
 
-const ARPG_BRIDGE: &str = r#"// module-engine-state: {"schema":"frame-bridge/1","initial":{"runs":0}}
-fn update(ctx: &mut ScriptContext) {
-    use module_engine_core::{PhysicsQuery, PhysicsQueryFilter, PhysicsQueryResult};
-    let query = PhysicsQuery::Ray {
-        origin:[0.,0.75,0.], direction:[1.,0.,0.], max_distance:10.,
-        filter:PhysicsQueryFilter::default(),
-    };
-    let Ok(PhysicsQueryResult::Hit(Some(hit))) = ctx.query_physics(&query) else {
-        panic!("expected live Rapier query");
-    };
-    assert_eq!(hit.object, 1002);
-    let runs = ctx.state["runs"].as_u64().unwrap() + 1;
-    ctx.state["runs"] = serde_json::json!(runs);
-    ctx.set_position(10, [0., 0., 3.75]);
-    ctx.emit_event(serde_json::json!({"fixture.frame_bridge":{"wall":hit.object,"runs":runs}}));
+struct FrameBridge;
+impl ExecutableSystem for FrameBridge {
+    fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
+        use module_engine_core::{PhysicsQuery, PhysicsQueryFilter, PhysicsQueryResult};
+        let query = PhysicsQuery::Ray {
+            origin: [0., 0.75, 0.],
+            direction: [1., 0., 0.],
+            max_distance: 10.,
+            filter: PhysicsQueryFilter::default(),
+        };
+        let Ok(PhysicsQueryResult::Hit(Some(hit))) = ctx.query_physics(&query) else {
+            panic!("expected live Rapier query");
+        };
+        assert_eq!(hit.object, 1002);
+        let runs = state["runs"].as_u64().unwrap_or_default() + 1;
+        *state = json!({"runs":runs});
+        ctx.world_mut("world")?
+            .apply_commands(&[WorldCommand::SetPosition {
+                id: 10,
+                position: [0., 0., 3.75],
+            }])?;
+        ctx.events_resource_mut("events")?
+            .push(module_engine_core::GameEvent::new(
+                "fixture.frame_bridge",
+                json!({"wall":hit.object,"runs":runs}),
+            ));
+        Ok(())
+    }
 }
-"#;
 
-fn install_custom(registry: &mut SystemRegistry) {
+fn install_query(
+    registry: &mut SystemRegistry,
+    id: &str,
+    make: fn(&Value) -> Result<Box<dyn ExecutableSystem>, String>,
+) {
     registry
         .register(
             SystemDescriptor {
-                id: "custom.rust.update".into(),
-                state_schema: "owned-rust-state-v1".into(),
+                id: id.into(),
+                state_schema: format!("{id}/1"),
                 components: vec![],
                 requires: vec![],
                 ports: ["world", "input", "events"]
@@ -404,16 +413,16 @@ fn install_custom(registry: &mut SystemRegistry) {
                     })
                     .collect(),
             },
-            |_| Err("Custom is bound by GameHost".into()),
+            make,
         )
         .unwrap();
 }
 
-fn custom_node(id: &str, source: &str) -> SystemNode {
+fn probe_node(id: &str, module: &str) -> SystemNode {
     SystemNode {
         id: id.into(),
-        module: "custom.rust.update".into(),
-        params: json!({"source_id":source}),
+        module: module.into(),
+        params: Value::Null,
         after: vec![],
         bindings: ["world", "input", "events"]
             .into_iter()
@@ -422,40 +431,78 @@ fn custom_node(id: &str, source: &str) -> SystemNode {
     }
 }
 
-const PROBE: &str = r#"// module-engine-state: {"schema":"physics-fixture/1","initial":{"runs":0}}
-fn update(ctx: &mut ScriptContext) {
-    use module_engine_core::{PhysicsPose, PhysicsQuery, PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResult, PhysicsShape};
-    let ray = PhysicsQuery::Ray {
-        origin:[0.,5.,0.], direction:[0.,-1.,0.], max_distance:10., filter:PhysicsQueryFilter::default(),
-    };
-    if !ctx.physics_queries_available() {
-        assert_eq!(ctx.query_physics(&ray), Err(PhysicsQueryError::Unavailable));
-        ctx.emit_event(serde_json::json!("fixture.physics_unavailable"));
-        return;
+struct QueryProbe;
+impl ExecutableSystem for QueryProbe {
+    fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
+        use module_engine_core::{
+            PhysicsPose, PhysicsQuery, PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResult,
+            PhysicsShape,
+        };
+        let ray = PhysicsQuery::Ray {
+            origin: [0., 5., 0.],
+            direction: [0., -1., 0.],
+            max_distance: 10.,
+            filter: PhysicsQueryFilter::default(),
+        };
+        if !ctx.physics_queries_available() {
+            assert_eq!(ctx.query_physics(&ray), Err(PhysicsQueryError::Unavailable));
+            ctx.events_resource_mut("events")?
+                .push(module_engine_core::GameEvent::new(
+                    "fixture.physics_unavailable",
+                    Value::Null,
+                ));
+            return Ok(());
+        }
+        let Ok(PhysicsQueryResult::Hit(Some(hit))) = ctx.query_physics(&ray) else {
+            panic!("expected ray hit")
+        };
+        assert_eq!(hit.object, 9007199254740993);
+        let invalid = PhysicsQuery::Ray {
+            origin: [f32::NAN, 0., 0.],
+            direction: [0., 1., 0.],
+            max_distance: 10.,
+            filter: PhysicsQueryFilter::default(),
+        };
+        assert!(matches!(
+            ctx.query_physics(&invalid),
+            Err(PhysicsQueryError::InvalidInput(_))
+        ));
+        let sweep = ctx
+            .query_physics(&PhysicsQuery::Cast {
+                shape: PhysicsShape::Ball { radius: 0.12 },
+                pose: PhysicsPose {
+                    position: [0., 5., 0.],
+                    rotation: [0.; 3],
+                },
+                direction: [0., -1., 0.],
+                max_distance: 10.,
+                filter: PhysicsQueryFilter::default(),
+            })
+            .unwrap();
+        let overlap = ctx
+            .query_physics(&PhysicsQuery::Overlap {
+                shape: PhysicsShape::Ball { radius: 0.1 },
+                pose: PhysicsPose {
+                    position: [0., 1.1, 0.],
+                    rotation: [0.; 3],
+                },
+                filter: PhysicsQueryFilter {
+                    exclude_object: Some(9007199254740993),
+                    include_sensors: true,
+                },
+            })
+            .unwrap();
+        assert_eq!(overlap, PhysicsQueryResult::Overlap(vec![101]));
+        let runs = state["runs"].as_u64().unwrap_or_default() + 1;
+        *state = json!({"runs":runs});
+        ctx.events_resource_mut("events")?
+            .push(module_engine_core::GameEvent::new(
+                "fixture.physics",
+                json!({"runs":runs,"ray":hit,"sweep":sweep}),
+            ));
+        Ok(())
     }
-    // The old stdout marker must stay out of the dedicated response pipe.
-    println!("__MODULE_ENGINE_SCRIPT_PACKET__ user output before the Rapier query");
-    let Ok(PhysicsQueryResult::Hit(Some(hit))) = ctx.query_physics(&ray) else { panic!("expected ray hit") };
-    println!("user output after the Rapier query");
-    assert_eq!(hit.object, 9007199254740993);
-    let invalid = PhysicsQuery::Ray {
-        origin:[f32::NAN,0.,0.], direction:[0.,1.,0.], max_distance:10., filter:PhysicsQueryFilter::default(),
-    };
-    assert!(matches!(ctx.query_physics(&invalid), Err(PhysicsQueryError::InvalidInput(_))));
-    let sweep = ctx.query_physics(&PhysicsQuery::Cast {
-        shape:PhysicsShape::Ball {radius:0.12}, pose:PhysicsPose {position:[0.,5.,0.],rotation:[0.;3]},
-        direction:[0.,-1.,0.], max_distance:10., filter:PhysicsQueryFilter::default(),
-    }).unwrap();
-    let overlap = ctx.query_physics(&PhysicsQuery::Overlap {
-        shape:PhysicsShape::Ball {radius:0.1}, pose:PhysicsPose {position:[0.,1.1,0.],rotation:[0.;3]},
-        filter:PhysicsQueryFilter {exclude_object:Some(9007199254740993),include_sensors:true},
-    }).unwrap();
-    assert_eq!(overlap, PhysicsQueryResult::Overlap(vec![101]));
-    let runs = ctx.state["runs"].as_u64().unwrap() + 1;
-    ctx.state["runs"] = serde_json::json!(runs);
-    ctx.emit_event(serde_json::json!({"fixture.physics":{"runs":runs,"ray":hit,"sweep":sweep}}));
 }
-"#;
 
 const PROJECTILES: u64 = 32;
 const PROJECTILE_ID: u64 = 2000;
@@ -553,7 +600,6 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
         let samples = Arc::new(Mutex::new(Vec::with_capacity(WARMUP + SAMPLES)));
         let mut registry = SystemRegistry::builtin();
         module_engine_arpg::install(&mut registry).unwrap();
-        install_custom(&mut registry);
         install_timed(&mut registry, samples.clone()).unwrap();
         registry
             .register(
@@ -567,7 +613,7 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
                 |_| Ok(Box::new(Projectiles)),
             )
             .unwrap();
-        let mut host = headless(s2_document(), registry, true);
+        let mut host = headless(s2_document(), registry);
         let input = module_engine_arpg::ArpgInput::default().into_input();
         #[cfg(feature = "mf-hot-path-probe")]
         let mut probe = probe_modes[run - 1].map(|mode| ProjectileProbe::new(&mut host, mode));
@@ -631,7 +677,7 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
             "{}",
             json!({
                 "run":run, "scenario":"S2 Small monsters with projectiles", "simulation_hz":60,
-                "mode":"headless GameHost with the stock Two Arenas Custom controller", "living_enemies":20,
+                "mode":"headless GameHost with the native Two Arenas controller", "living_enemies":20,
                 "projectiles_per_tick":PROJECTILES, "projectile_contacts":contacts, "warmup_ticks":WARMUP,
                 "scored_steps":scored_steps, "step_ns":scored, "mean_ns":mean_ns, "p95_ns":sorted[(SAMPLES * 95).div_ceil(100)-1],
                 "max_ns":max_ns, "limit_ns":1_000_000, "pass":max_ns <= 1_000_000,

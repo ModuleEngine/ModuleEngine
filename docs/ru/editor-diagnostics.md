@@ -37,7 +37,7 @@ python3 scripts/editor_diagnostics.py --editor /absolute/path/to/module-engine-e
 | --- | --- |
 | `--editor` | Обязательный абсолютный путь к существующему native PE/ELF executable текущей архитектуры. |
 | `--scenario capture\|workflow\|both` | По умолчанию `capture`. Capture создаёт новый Puzzle через `--new-puzzle`; workflow/both создают новый Two Arenas fixture через `--new-game`. `both` выполняет workflow до capture. |
-| `--view` | Capture view: `render`, `shader`, `history`, `engine`, `settings`, `game`, `scene`, `assets`, `systems`, `custom`; по умолчанию `scene`. |
+| `--view` | Вид захвата: `detached-scene`, `detached`, `overview`, `render`, `shader`, `history`, `engine`, `settings`, `game`, `scene`, `hierarchy`, `scene-files`, `assets`, `systems`; по умолчанию `scene`. Удалённый `custom` отклоняется до запуска. |
 | `--menu` | Необязательное меню capture: `File`, `Edit`, `Tools`, `Windows`. |
 | `--window-system auto\|x11\|wayland` | По умолчанию `auto`. Явный выбор должен совпасть с инициализированной оконной системой. Windows capture обязан инициализировать оконную систему Windows. |
 | `--timeout` | Положительное конечное число секунд на каждую команду, по умолчанию 180. Для workflow builds явно укажите `--timeout 1800`; product watchdogs не меняются. |

@@ -1691,11 +1691,11 @@ mod tests {
         assert!(workspace.verify_restore_resources(&document).is_err());
         document.game.as_mut().unwrap().audio_cues.clear();
         document
-            .custom_sources
-            .insert("example".into(), "let s = \"assets/missing.png\";".into());
+            .shader_sources
+            .insert("example".into(), "// asset text: assets/missing.png".into());
         assert!(
             workspace.verify_restore_resources(&document).is_ok(),
-            "opaque Rust source is not rewritten or interpreted as an asset field"
+            "opaque HLSL source is not rewritten or interpreted as an asset field"
         );
     }
     #[test]

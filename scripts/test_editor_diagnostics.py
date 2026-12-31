@@ -142,9 +142,13 @@ class LauncherTests(unittest.TestCase):
         return code, json.loads(next(iter(added)).read_text(encoding="utf-8")) if added else None
 
     def test_capture_records_real_evidence_and_isolates_personal_state(self):
-        with patch.dict(os.environ, {"EFRAME_SCREENSHOT_TO": "inherited.png", "MODULE_ENGINE_CAPTURE_MENU": "bad",
-                                    "MODULE_ENGINE_CAPTURE_ATTACK": "1", "MODULE_ENGINE_SHOW_CUSTOM": "1",
-                                    "LD_LIBRARY_PATH": "keep-loader", "CARGO_HOME": "keep-cargo", "RUSTC_WRAPPER": "keep-wrapper"}):
+        # Restoring a cleared os.environ on Windows can drop inherited empty
+        # Git configuration values. Only this simulated child's mapping changes.
+        with patch.object(os, "environ", {
+            **os.environ, "EFRAME_SCREENSHOT_TO": "inherited.png", "MODULE_ENGINE_CAPTURE_MENU": "bad",
+            "MODULE_ENGINE_CAPTURE_ATTACK": "1", "MODULE_ENGINE_SHOW_CUSTOM": "1",
+            "LD_LIBRARY_PATH": "keep-loader", "CARGO_HOME": "keep-cargo", "RUSTC_WRAPPER": "keep-wrapper",
+        }):
             code, report = self.launch("--view", "assets", "--menu", "Windows")
         self.assertEqual(code, 0)
         self.assertEqual(report["status"], "passed")
@@ -240,7 +244,7 @@ class LauncherTests(unittest.TestCase):
                 code, report = self.launch(*extra)
                 self.assertEqual(code, 2)
                 self.assertIsNone(report)
-        for extra in (("--view", "unknown"), ("--scenario", "unknown"), ("--menu", "missing")):
+        for extra in (("--view", "unknown"), ("--view", "custom"), ("--scenario", "unknown"), ("--menu", "missing")):
             with self.subTest(extra=extra), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
                 diagnostics.main(["--editor", str(self.editor), *extra], root=self.root)
             self.assertEqual(raised.exception.code, 2)

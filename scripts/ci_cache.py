@@ -32,7 +32,7 @@ def source_digest(root, tracked):
     for name in tracked:
         if (name.endswith("/Cargo.toml")
                 or name.startswith("crates/engine-core/")
-                or name.startswith("crates/runtime-script/")
+                or name.startswith("crates/jobs/")
                 or name.endswith(("/.cargo/config", "/.cargo/config.toml"))):
             names.add(name)
     digest = hashlib.sha256()

@@ -116,109 +116,6 @@ fn r14_s3_tick_cost() {
     }
 }
 
-#[test]
-#[cfg(not(debug_assertions))]
-#[ignore = "Release timing probe, run without competing tests or builds"]
-fn custom_worker_tick_cost() {
-    module_engine_script::requires_offline_sdk!();
-    let mut fixture = Fixture::new(false);
-    let mut systems = fixture.composition.systems.clone();
-    let ports = [
-        ("world", "GameWorld", ResourceAccess::ReadWrite),
-        ("input", "GameInput", ResourceAccess::Read),
-        ("events", "GameEvents", ResourceAccess::ReadWrite),
-    ];
-    module_engine_script::install_rust_system(&mut systems).unwrap();
-    fixture.composition =
-        CompositionContext::new(fixture.composition.modules.clone(), systems).unwrap();
-    let game = fixture.document.game.as_mut().unwrap();
-    game.execution.resources = ports
-        .iter()
-        .map(|&(name, data_type, _)| SystemResource {
-            name: name.into(),
-            data_type: data_type.into(),
-            external: true,
-            initial: Value::Null,
-        })
-        .collect();
-    game.execution.stages[0].nodes = vec![SystemNode {
-        id: "custom-probe".into(),
-        module: "custom.rust.update".into(),
-        params: json!({"source_id":"custom-probe"}),
-        bindings: ports
-            .into_iter()
-            .map(|(name, _, _)| (name.into(), name.into()))
-            .collect(),
-        after: vec![],
-    }];
-    fixture.document.custom_sources.insert(
-        "custom-probe".into(),
-        r#"// module-engine-state: {"schema":"fixture.custom-perf.v1","initial":{"ticks":0}}
-fn update(ctx: &mut ScriptContext) {
-    let tick = ctx.state["ticks"].as_u64().unwrap() + 1;
-    ctx.state["ticks"] = serde_json::json!(tick);
-    ctx.set_position(1, [tick as f32, 0., 0.]);
-}
-"#
-        .into(),
-    );
-    approve_fixture(&fixture.composition, &mut fixture.document);
-    let mut options = fixture.options(
-        RenderMode::Headless {
-            world_node: "world".into(),
-        },
-        HostServiceRegistry::new(),
-        false,
-    );
-    module_engine_script::install_rust_runtime(&mut options.script_runtimes).unwrap();
-    options.compile_root = Some(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()
-            .unwrap(),
-    );
-    let mut host = GameHost::build(
-        fixture.document.clone(),
-        fixture.composition.clone(),
-        options,
-        None,
-    )
-    .unwrap();
-    let input = GameInput::default();
-    const WARMUP: usize = 30;
-    const SAMPLES: usize = 300;
-    for _ in 0..WARMUP {
-        assert_eq!(host.step(DT, &input).unwrap(), 1);
-    }
-    let mut elapsed = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
-        let start = Instant::now();
-        let ticks = host.step(DT, &input).unwrap();
-        elapsed.push(start.elapsed().as_secs_f64() * 1e6);
-        assert_eq!(ticks, 1);
-    }
-    assert_eq!(host.session.state().tick, (WARMUP + SAMPLES) as u64);
-    assert_eq!(
-        host.slots["custom-probe"].lock().unwrap().state().unwrap()["ticks"],
-        json!(WARMUP + SAMPLES),
-    );
-    assert_eq!(
-        host.session
-            .state()
-            .world
-            .object(1)
-            .unwrap()
-            .transform
-            .translation,
-        [(WARMUP + SAMPLES) as f32, 0., 0.],
-    );
-    let mean = elapsed.iter().sum::<f64>() / SAMPLES as f64;
-    elapsed.sort_unstable_by(f64::total_cmp);
-    let p95 = elapsed[(SAMPLES * 95).div_ceil(100) - 1];
-    println!("MODULEENGINE_PERF\tcustom-worker-tick-cost\ttick_mean_us\t{mean}");
-    println!("MODULEENGINE_PERF\tcustom-worker-tick-cost\ttick_p95_us\t{p95}");
-}
-
 /// A source-installed consumer whose factory cannot run on authored params.
 /// Its derived data must be rebuilt from the current scene by the normal Host.
 fn runtime_preparation_fixture(custom_world: bool) -> Fixture {
@@ -999,7 +896,6 @@ impl Fixture {
                 initial_camera: |_| Camera::default(),
                 follow_target: |_| None,
                 decorate_snapshot: |_, _| {},
-                script_input: |input| serde_json::to_value(input).unwrap(),
                 validate_event: |_| Ok(()),
                 validate_state: |_| Ok(()),
                 diagnostics: |_| json!({}),
@@ -1040,7 +936,6 @@ impl Fixture {
         let composition = CompositionContext::new(modules, systems).unwrap();
         let mut document = demo_document(WorldKind::Ecs);
         document.name = "Neutral source host fixture".into();
-        document.custom_sources.clear();
         document.root.nodes.retain(|node| {
             matches!(
                 node.id.as_str(),
@@ -1116,10 +1011,8 @@ impl Fixture {
         HostOptions {
             asset_root: self.root.clone(),
             backend_root: None,
-            compile_root: None,
             render,
             services,
-            script_runtimes: Default::default(),
             services_enabled: enabled,
         }
     }
@@ -1700,7 +1593,6 @@ fn optional_profile_payload_and_active_sdk_identity_are_checked_before_device_cr
         module_engine_project::EngineBlueprint {
             root: selected.root.clone(),
             engine: selected.engine.clone(),
-            custom_sources: selected.custom_sources.clone(),
             shader_sources: selected.shader_sources.clone(),
             default_execution: selected.game.as_ref().unwrap().execution.clone(),
             available_modules: fixture.composition.module_versions().into_keys().collect(),
@@ -1718,15 +1610,10 @@ fn optional_profile_payload_and_active_sdk_identity_are_checked_before_device_cr
         .unwrap()
         .apply_to(&mut selected);
     let mut tampered = selected.clone();
-    tampered.engine_profile.as_mut().unwrap()["blueprint"]["custom_sources"] =
+    tampered.engine_profile.as_mut().unwrap()["blueprint"]["shader_sources"] =
         json!({"added":"source"});
     assert!(build(tampered).err().unwrap().contains("fingerprint"));
     let mut wrong_sdk = fixture.document.clone();
-    wrong_sdk
-        .engine
-        .enabled_modules
-        .insert("custom.rust".into());
-    approve_fixture(&fixture.composition, &mut wrong_sdk);
     wrong_sdk
         .engine_lock
         .as_mut()
@@ -1780,7 +1667,6 @@ fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay() {
     document.root.nodes.retain(|node| node.id == "world");
     document.root.edges.clear();
     document.engine.enabled_modules.insert("world.ecs".into());
-    document.custom_sources.clear();
     // Twenty stock enemies exercise several chunks on the same authored document.
     let game = module_engine_two_arenas::demo_project();
     let combat = module_engine_arpg::manifest::COMBAT
@@ -3094,4 +2980,34 @@ fn optional_service_failures_report_activity_without_rejecting_committed_tick_or
                 .is_some_and(|error| error.contains("service reset failure"))
     }));
     stop(&worker);
+}
+
+#[test]
+fn retired_executable_nodes_are_rejected_before_host_factories_and_preserve_live_native_state() {
+    let fixture = Fixture::new(false);
+    let mut retired = fixture.document.clone();
+    retired.game.as_mut().unwrap().execution.stages[0].nodes[0].module =
+        "custom.rust.update".into();
+    let result = GameHost::build(
+        retired.clone(),
+        fixture.composition.clone(),
+        fixture.options(RenderMode::Graph, HostServiceRegistry::new(), false),
+        None,
+    );
+    assert!(
+        result
+            .err()
+            .unwrap()
+            .contains("Unsupported legacy Custom Rust")
+    );
+    assert_eq!(fixture.control.factories.load(Ordering::SeqCst), 0);
+    let mut host = fixture.host();
+    let accepted = host.accepted_document().clone();
+    let state = serde_json::to_value(host.session.state()).unwrap();
+    assert!(host.sync_document(&retired).is_err());
+    assert!(host.sync_document_deferred(&retired).is_err());
+    assert!(host.refresh_author_preview(&retired).is_err());
+    assert_eq!(host.accepted_document(), &accepted);
+    assert_eq!(serde_json::to_value(host.session.state()).unwrap(), state);
+    assert!(!host.has_pending_preparation());
 }

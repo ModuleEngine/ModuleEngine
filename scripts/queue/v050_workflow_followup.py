@@ -75,7 +75,7 @@ def prepare(out,config):
     initialized={profile:clean_fixture(project,observations,profile) for profile,project in projects.items()}
     peers={profile:str(v.prepare_recent_peer(project)) for profile,project in projects.items()}
     marker=v.read(team/'.module-engine-package.json');v.require(marker['profile']=='team','Real Team required')
-    for field in ('sdk_files','backend_files'):
+    for field in ('backend_files',):
         for name,expected in marker[field].items():v.require(v.digest(team/name)==expected,'Team pin '+name)
     v.require(v.digest(team/'ModuleEngine.exe')==p['team_packaged_editor_sha256'],'Team packaged executable changed')
     control=full/'control-no-arpg';control.mkdir()

@@ -8,8 +8,8 @@
         "module": "world.ecs",
         "label": "World",
         "position": [
-          70.0,
-          120.0
+          70,
+          120
         ],
         "params": {}
       },
@@ -18,8 +18,8 @@
         "module": "scene.extract",
         "label": "Extract scene",
         "position": [
-          325.0,
-          120.0
+          325,
+          120
         ],
         "params": {}
       },
@@ -28,8 +28,8 @@
         "module": "render.vulkan",
         "label": "Vulkan renderer",
         "position": [
-          580.0,
-          120.0
+          580,
+          120
         ],
         "params": {},
         "subgraph": {
@@ -39,8 +39,8 @@
               "module": "interface.input",
               "label": "Scene input",
               "position": [
-                20.0,
-                90.0
+                20,
+                90
               ],
               "params": {
                 "data_type": "Scene3D",
@@ -52,8 +52,8 @@
               "module": "gpu.gbuffer",
               "label": "Geometry GPU pass",
               "position": [
-                245.0,
-                90.0
+                245,
+                90
               ],
               "params": {}
             },
@@ -62,8 +62,8 @@
               "module": "gpu.deferred",
               "label": "Deferred lighting",
               "position": [
-                470.0,
-                90.0
+                470,
+                90
               ],
               "params": {}
             },
@@ -72,8 +72,8 @@
               "module": "gpu.ssao",
               "label": "ao",
               "position": [
-                695.0,
-                90.0
+                695,
+                90
               ],
               "params": {
                 "strength": 0.8
@@ -84,11 +84,11 @@
               "module": "gpu.tonemap",
               "label": "tonemap",
               "position": [
-                920.0,
-                90.0
+                920,
+                90
               ],
               "params": {
-                "exposure": 1.0,
+                "exposure": 1,
                 "mode": "aces"
               }
             },
@@ -97,8 +97,8 @@
               "module": "gpu.fxaa",
               "label": "aa",
               "position": [
-                1145.0,
-                90.0
+                1145,
+                90
               ],
               "params": {}
             },
@@ -107,8 +107,8 @@
               "module": "gpu.color_encode",
               "label": "encode",
               "position": [
-                1370.0,
-                90.0
+                1370,
+                90
               ],
               "params": {}
             },
@@ -117,8 +117,8 @@
               "module": "interface.output",
               "label": "Frame output",
               "position": [
-                1595.0,
-                90.0
+                1595,
+                90
               ],
               "params": {
                 "data_type": "Frame3D",
@@ -201,8 +201,8 @@
         "module": "viewport.output",
         "label": "Viewport",
         "position": [
-          840.0,
-          120.0
+          840,
+          120
         ],
         "params": {}
       },
@@ -211,8 +211,8 @@
         "module": "clock.time",
         "label": "Time",
         "position": [
-          40.0,
-          375.0
+          40,
+          375
         ],
         "params": {}
       },
@@ -221,35 +221,11 @@
         "module": "scalar.value",
         "label": "Base speed",
         "position": [
-          40.0,
-          540.0
+          40,
+          540
         ],
         "params": {
-          "value": 1.0
-        }
-      },
-      {
-        "id": "speed",
-        "module": "custom.rust",
-        "label": "Custom speed",
-        "position": [
-          315.0,
-          400.0
-        ],
-        "params": {
-          "source_id": "speed"
-        }
-      },
-      {
-        "id": "controller",
-        "module": "custom.rust.update",
-        "label": "Game motion logic",
-        "position": [
-          620.0,
-          540.0
-        ],
-        "params": {
-          "source_id": "controller"
+          "value": 1
         }
       }
     ],
@@ -271,49 +247,13 @@
         "from_port": "frame",
         "to_node": "viewport",
         "to_port": "frame"
-      },
-      {
-        "from_node": "clock",
-        "from_port": "value",
-        "to_node": "speed",
-        "to_port": "time"
-      },
-      {
-        "from_node": "base",
-        "from_port": "value",
-        "to_node": "speed",
-        "to_port": "base"
-      },
-      {
-        "from_node": "speed",
-        "from_port": "value",
-        "to_node": "world",
-        "to_port": "speed"
-      },
-      {
-        "from_node": "controller",
-        "from_port": "world",
-        "to_node": "world",
-        "to_port": "commands"
-      },
-      {
-        "from_node": "controller",
-        "from_port": "render",
-        "to_node": "renderer",
-        "to_port": "commands"
       }
     ]
-  },
-  "custom_sources": {
-    "controller": "fn update(ctx: &mut ScriptContext) {\n    // These fields are supplied only while this object has the active component.\n    if let Some(speed) = ctx.component_property(1, \"game.motion\", \"game.motion.speed\")\n        .and_then(|value| value.as_f64()) {\n        let x = 0.35 + (ctx.time * speed).sin() as f32;\n        ctx.set_position(1, [x, 0.25, 0.0]);\n        ctx.set_color(1, [245, 75, 125, 255]);\n    }\n}\n",
-    "speed": "fn speed(time: f64, base: f64) -> f64 {\n    let wave = time.sin();\n    base + wave * 0.25\n}\n"
   },
   "shader_sources": {},
   "asset_manifest": null,
   "module_versions": {
     "clock.time": "0.3.0",
-    "custom.rust": "0.3.0",
-    "custom.rust.update": "0.3.0",
     "gpu.color_encode": "0.3.0",
     "gpu.deferred": "0.3.0",
     "gpu.fxaa": "0.3.0",
@@ -340,10 +280,10 @@
           "value_type": {
             "Number": {
               "min": 0.01,
-              "max": 8.0
+              "max": 8
             }
           },
-          "default": 1.0,
+          "default": 1,
           "target": {
             "pass": "tonemap",
             "name": "exposure"
@@ -390,7 +330,7 @@
                   "SetParameter": {
                     "pass": "tonemap",
                     "name": "mode",
-                    "value": 1.0
+                    "value": 1
                   }
                 }
               ]
@@ -402,7 +342,7 @@
                   "SetParameter": {
                     "pass": "tonemap",
                     "name": "mode",
-                    "value": 0.0
+                    "value": 0
                   }
                 }
               ]
@@ -425,7 +365,7 @@
       "components": {
         "1": {
           "game.motion": {
-            "game.motion.speed": 1.0
+            "game.motion.speed": 1
           }
         }
       }

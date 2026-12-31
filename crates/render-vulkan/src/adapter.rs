@@ -251,6 +251,20 @@ impl RendererAdapter for VulkanAdapter {
         .map_err(RendererError::backend)
     }
 
+    fn validate_delivery(
+        &self,
+        node: &Node,
+        root: &std::path::Path,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), RendererError> {
+        crate::compiler::validate_delivery(
+            renderer_graph(node).map_err(RendererError::backend)?,
+            root,
+            files,
+        )
+        .map_err(RendererError::backend)
+    }
+
     fn dependency_revision(
         &self,
         node: &Node,
@@ -764,10 +778,10 @@ mod tests {
         let mut custom = original.clone();
         custom.subgraph.as_mut().unwrap().nodes.push(make_node(
             "custom",
-            "custom.rust",
+            "gpu.custom",
             "Custom",
             [0., 0.],
-            json!({"code":"fn update() {}", "code_layout":{"x":1}}),
+            json!({"source_id":"effect"}),
         ));
         let before = adapter.configuration_key(&custom, &document);
         custom
@@ -777,7 +791,7 @@ mod tests {
             .nodes
             .last_mut()
             .unwrap()
-            .params["code_layout"] = json!({"x":2});
+            .position = [1., 2.];
         assert_eq!(before, adapter.configuration_key(&custom, &document));
         custom
             .subgraph
@@ -786,7 +800,7 @@ mod tests {
             .nodes
             .last_mut()
             .unwrap()
-            .params["code"] = json!("fn update() { changed(); }");
+            .params["source_id"] = json!("another-effect");
         assert_ne!(before, adapter.configuration_key(&custom, &document));
     }
 

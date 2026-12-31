@@ -2,31 +2,20 @@
 //! This command requires a real Vulkan adapter and the pinned local Rust/DXC tools.
 use module_engine_core::{
     Camera, ControlCommand, Frame, Graph, GraphDocument, ModuleRegistry, RenderCommand, Runtime,
-    ScriptContext, WorldCommand, WorldKind, make_edge, make_node,
+    WorldCommand, WorldKind, make_edge,
 };
-use module_engine_custom::{CommandNodeKind, CommandProgram};
 use module_engine_project::{CheckpointStore, SnapshotHistory, diff_documents, merge_documents};
-use module_engine_script::{ScriptCompiler, ScriptHost};
 use module_engine_vulkan::{
     RenderPath, custom_compute_manifest, custom_raster_manifest, demo_custom_compute_source,
     demo_custom_raster_source,
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path};
 
 const WIDTH: usize = 320;
 const HEIGHT: usize = 240;
 const FRAMES: usize = 30;
 const DT: f32 = 1.0 / 60.0;
-const CONTROLLER: &str = r#"fn update(ctx: &mut ScriptContext) {
-    // Пример: source comments and opaque arithmetic survive visual literal edits.
-    let x = 0.35 + (ctx.time * 0.7).sin() as f32;
-    ctx.set_position(1, [x, 0.25, 0.0]);
-    ctx.set_color(1, [245, 75, 125, 255]);
-    ctx.set_render_parameter("tonemap", "exposure", 1.4);
-}
-"#;
-
 /// Execute acceptance checks through the same registry/renderer host as the UI.
 /// Generated examples and evidence are confined to the requested output folder.
 pub fn integration_self_check(output: &Path) -> Result<Value, String> {
@@ -326,166 +315,57 @@ pub fn integration_self_check(output: &Path) -> Result<Value, String> {
         "Replacement graph retained removed-pass overrides or previous resource actions",
     )?;
 
-    // The graph edit changes only a literal span; Rust remains ordinary source.
-    let mut program = CommandProgram::parse(CONTROLLER).map_err(|e| e.to_string())?;
-    let exposure_node = program
-        .nodes()
-        .iter()
-        .find_map(|n| match n.kind {
-            CommandNodeKind::Number { value: 1.4 } => Some(n.id.clone()),
-            _ => None,
-        })
-        .ok_or("No editable exposure literal in command graph")?;
-    let expected_source = CONTROLLER.replacen("exposure\", 1.4", "exposure\", 0.45", 1);
-    program
-        .set_number(&exposure_node, 0.45)
-        .map_err(|e| e.to_string())?;
-    check(
-        program.source() == expected_source,
-        "Visual command edit lost comments or opaque Rust",
-    )?;
-    let source = program.source().to_owned();
-    let mut controller_document = controller_document(&forward_document, &source)?;
-    let controller = controller_document
-        .root
-        .nodes
-        .iter_mut()
-        .find(|n| n.id == "controller")
-        .ok_or("Missing controller node")?;
-    controller.params["code_layout"] = json!({exposure_node: [123.0, 456.0]});
-    publish_fixture(&mut controller_document)?;
-    save_document(output, "gpu-controller.json", &controller_document)?;
-    let mut controller_ecs_document = controller_document.clone();
-    controller_ecs_document
-        .root
-        .nodes
-        .iter_mut()
-        .find(|n| n.id == "world")
-        .ok_or("Missing ECS world")?
-        .module = "world.ecs".into();
-    save_document(output, "gpu-controller-ecs.json", &controller_ecs_document)?;
+    // Exercise native controls through both world providers and the GPU.
+    let controller_document = forward_document.clone();
     let mut controlled_objects = create_runtime(&controller_document, &registry)?;
-    let mut controlled_ecs = create_runtime(&controller_ecs_document, &registry)?;
-    for runtime in [&controlled_objects, &controlled_ecs] {
-        let routes = runtime.command_sources();
-        check(
-            routes.len() == 1
-                && routes[0].source_id == "controller"
-                && routes[0].world
-                && routes[0].render,
-            "One connected Rust source must feed both command routes exactly once",
-        )?;
-    }
+    let mut controlled_ecs = create_runtime(
+        &crate::host::gpu_document(WorldKind::Ecs, RenderPath::Forward),
+        &registry,
+    )?;
     advance(&mut controlled_objects);
     advance(&mut controlled_ecs);
-    let script_time = controlled_objects.snapshot().time;
     let original_objects = controlled_objects.objects()?;
-    let compiler = ScriptCompiler::new(
-        crate::project::source_root(),
-        crate::project::source_root().join(".work/integration-scripts"),
-    );
-    let mut script_host = ScriptHost::new(compiler);
-    script_host
-        .compile_and_apply(&source)
-        .map_err(|e| e.to_string())?;
-    let active = script_host
-        .active()
-        .ok_or("Compiled Rust worker not activated")?;
-    check(
-        active.executable().is_file() && active.source() == source,
-        "Rust source was not retained as an actual compiled worker",
-    )?;
-    let worker = active.executable().display().to_string();
-    let dependency_versions = active.dependency_versions().to_vec();
-    let packet = ScriptContext::new(
-        f64::from(script_time),
-        f64::from(DT),
-        original_objects.clone(),
-    );
-    let tick = script_host
-        .tick(&packet, Duration::from_secs(5))
-        .map_err(|e| e.to_string())?;
-    let ecs_tick = script_host
-        .tick(
-            &ScriptContext::new(
-                f64::from(controlled_ecs.snapshot().time),
-                f64::from(DT),
-                controlled_ecs.objects()?,
-            ),
-            Duration::from_secs(5),
-        )
-        .map_err(|e| e.to_string())?;
-    check(
-        tick.commands == ecs_tick.commands && tick.commands.len() == 3,
-        "Compiled Rust update did not produce identical world/render commands",
-    )?;
-    controlled_objects.apply_controls(&tick.commands)?;
-    controlled_ecs.apply_controls(&ecs_tick.commands)?;
-    let object = controlled_objects
-        .objects()?
-        .into_iter()
-        .find(|o| o.id == 1)
-        .ok_or("Script target disappeared")?;
-    check(
-        object.color == [245, 75, 125, 255]
-            && (object.transform.translation[0] - (0.35 + (script_time * 0.7).sin())).abs() < 1e-6,
-        "Compiled Rust worker did not set the actual provider transform/color",
-    )?;
+    let native_time = controlled_objects.snapshot().time;
+    let commands = vec![
+        ControlCommand::World(WorldCommand::SetPosition {
+            id: 1,
+            position: [0.35 + (native_time * 0.7).sin(), 0.25, 0.],
+        }),
+        ControlCommand::World(WorldCommand::SetColor {
+            id: 1,
+            color: [245, 75, 125, 255],
+        }),
+        exposure(0.45),
+    ];
+    controlled_objects.apply_controls(&commands)?;
+    controlled_ecs.apply_controls(&commands)?;
     check(
         controlled_objects.objects()? != original_objects
             && controlled_objects.snapshot() == controlled_ecs.snapshot()
-            && controlled_objects.snapshot().time == script_time,
-        "Rust world controls reset time or differed between stores",
+            && controlled_objects.snapshot().time == native_time,
+        "Native controls reset time or differed between stores",
     )?;
     let controlled = render(&controlled_objects)?;
     let controlled_ecs_frame = render(&controlled_ecs)?;
     check(
         controlled.rgba == controlled_ecs_frame.rgba,
-        "Same compiled script produced different GPU frames between worlds",
+        "Native controls produced different GPU frames between worlds",
     )?;
     check(
         changed_pixels(&forward, &controlled)? > 100,
-        "Rust controls did not change rendered output",
-    )?;
-    crate::write_png(&output.join("rust-controller-objects.png"), &controlled)?;
-    crate::write_png(
-        &output.join("rust-controller-ecs.png"),
-        &controlled_ecs_frame,
+        "Native controls did not change rendered output",
     )?;
     controlled_objects.apply_controls(&[exposure(1.0)])?;
-    let bright = render(&controlled_objects)?;
-    let exposure_pixels = changed_pixels(&controlled, &bright)?;
+    let exposure_pixels = changed_pixels(&controlled, &render(&controlled_objects)?)?;
     check(
         exposure_pixels > 100,
-        "Compiled Rust exposure command did not change GPU pixels independently of world controls",
+        "Native exposure did not change GPU pixels",
     )?;
     controlled_objects.apply_controls(&[exposure(0.45)])?;
     check(
         render(&controlled_objects)?.rgba == controlled.rgba,
         "Restoring exposure failed to restore exact GPU output",
     )?;
-
-    let invalid_rust = "fn update(ctx: &mut ScriptContext) { let value: f64 = \"type error\"; ctx.set_render_parameter(\"tonemap\", \"exposure\", value); }\n";
-    let rust_error = match script_host.compile_and_apply(invalid_rust) {
-        Ok(()) => return Err("Rust type-error candidate compiled successfully".into()),
-        Err(error) => error.to_string(),
-    };
-    check(
-        rust_error.contains("mismatched types")
-            && script_host.active_source() == Some(source.as_str()),
-        "Failed Rust candidate lost diagnostics or replaced the active source",
-    )?;
-    check(
-        script_host
-            .tick(&packet, Duration::from_secs(5))
-            .map_err(|e| e.to_string())?
-            .commands
-            == tick.commands,
-        "Failed Rust candidate discarded the executable worker",
-    )?;
-    fs::write(output.join("rejected-rust-source.rs"), invalid_rust).map_err(|e| e.to_string())?;
-    fs::write(output.join("rejected-rust-diagnostic.txt"), &rust_error)
-        .map_err(|e| e.to_string())?;
 
     // A mixed packet is all-or-nothing, even when its world half is valid.
     let before_invalid = controlled_objects.snapshot();
@@ -512,7 +392,7 @@ pub fn integration_self_check(output: &Path) -> Result<Value, String> {
     )?;
 
     // Runtime::adopt_world is the UI candidate-commit path; check the direct API
-    // after live Rust edits, rather than only before world controls exist.
+    // after native control updates, rather than only before world controls exist.
     let mut next = create_runtime(&tone_document, &registry)?;
     check(
         next.adopt_world(&mut controlled_objects),
@@ -520,7 +400,7 @@ pub fn integration_self_check(output: &Path) -> Result<Value, String> {
     )?;
     check(
         next.snapshot() == before_invalid && next.objects()? == before_invalid_objects,
-        "Candidate commit discarded script-modified state or simulation time",
+        "Candidate commit discarded native-modified state or simulation time",
     )?;
     let adopted = render(&next)?;
     check(
@@ -535,14 +415,13 @@ pub fn integration_self_check(output: &Path) -> Result<Value, String> {
         "world_state_and_time_preserved": true, "invalid_hlsl_candidate_retained": true,
         "custom_compute_dispatch": true, "custom_geometry_vertex_and_fragment": true,
         "native_resource_copy_and_clear": true, "resource_actions_one_frame": true,
-        "compiled_rust_tick_world_and_render": true, "rust_worlds_and_gpu_frames_equal": true,
-        "visual_literal_edit_source_preserved": true, "invalid_rust_candidate_retained": true,
+        "native_world_and_render_controls": true, "native_worlds_and_gpu_frames_equal": true,
         "invalid_mixed_batch_atomic": true, "candidate_adopt_world_preserved": true, "adoption_retains_compatible_controls":true, "removed_pass_overrides_and_resource_actions_cleared":true,
         "changed_pixels": {"forward_deferred":deferred_pixels,"tone_modes":tone_pixels,"custom_compute":compute_pixels,
-            "custom_vertex":vertex_pixels,"custom_fragment":fragment_pixels,"rust_exposure":exposure_pixels},
-        "worker":worker, "worker_dependencies":dependency_versions, "gpu_stats":forward.stats,
+            "custom_vertex":vertex_pixels,"custom_fragment":fragment_pixels,"native_exposure":exposure_pixels},
+        "gpu_stats":forward.stats,
         "persistence":persistence, "shader_rejection":shader_error, "mixed_batch_rejection":invalid_batch_error.to_string(),
-        "examples":["gpu-forward.json","gpu-deferred.json","gpu-controller.json","gpu-controller-ecs.json",
+        "examples":["gpu-forward.json","gpu-deferred.json",
             "gpu-custom-compute.json","gpu-custom-raster.json","gpu-custom-raster-edited.json"]
     });
     fs::write(
@@ -643,29 +522,6 @@ fn custom_raster_document(base: &GraphDocument) -> Result<GraphDocument, String>
     publish_fixture(&mut document)?;
     Ok(document)
 }
-fn controller_document(base: &GraphDocument, source: &str) -> Result<GraphDocument, String> {
-    let mut document = base.clone();
-    document.name = "Compiled Rust world + GPU controller".into();
-    document
-        .custom_sources
-        .insert("controller".into(), source.into());
-    document.root.nodes.push(make_node(
-        "controller",
-        "custom.rust.update",
-        "Compiled Rust controller",
-        [150.0, 470.0],
-        json!({"source_id":"controller"}),
-    ));
-    document
-        .root
-        .edges
-        .push(make_edge("controller", "world", "world", "commands"));
-    document
-        .root
-        .edges
-        .push(make_edge("controller", "render", "renderer", "commands"));
-    Ok(document)
-}
 fn exposure(value: f64) -> ControlCommand {
     ControlCommand::Render(RenderCommand::SetParameter {
         pass: "tonemap".into(),
@@ -694,11 +550,6 @@ fn persistence_checks(
     base.shader_sources = compute.shader_sources.clone();
     let mut edited = base.clone();
     edited
-        .custom_sources
-        .get_mut("controller")
-        .ok_or("Missing command source")?
-        .push_str("// saved draft: 世界\n");
-    edited
         .shader_sources
         .get_mut("custom_compute")
         .ok_or("Missing shader source")?
@@ -707,12 +558,12 @@ fn persistence_checks(
         .root
         .nodes
         .iter_mut()
-        .find(|n| n.id == "controller")
+        .find(|n| n.id == "world")
         .ok_or("Missing command node")?
-        .params["code_layout"]["extra_saved_position"] = json!([777.0, 888.0]);
+        .params["native_test"] = json!([777.0, 888.0]);
     let mut history = SnapshotHistory::new(base.clone(), 8);
     check(
-        history.record("Rust/HLSL draft and code position", &edited),
+        history.record("HLSL/native draft and code position", &edited),
         "History ignored an actual source/layout edit",
     )?;
     check(
@@ -727,7 +578,8 @@ fn persistence_checks(
         "Project save/load lost source, metadata, versions or code positions",
     )?;
     let checkpoints = CheckpointStore::new(output.join("checkpoints"));
-    let checkpoint = checkpoints.save("Integration verified Rust/HLSL/layout snapshot", &edited)?;
+    let checkpoint =
+        checkpoints.save("Integration verified HLSL/native/layout snapshot", &edited)?;
     check(
         checkpoints.load(&checkpoint.id)? == edited,
         "Checkpoint lost authored source/layout",
@@ -735,34 +587,34 @@ fn persistence_checks(
     let mut ours = base.clone();
     let mut theirs = base.clone();
     ours.name = "Locally renamed controller".into();
-    ours.custom_sources
-        .get_mut("controller")
+    ours.shader_sources
+        .get_mut("custom_compute")
         .unwrap()
         .push_str("// ours\n");
     theirs
         .root
         .nodes
         .iter_mut()
-        .find(|n| n.id == "controller")
+        .find(|n| n.id == "world")
         .unwrap()
         .position = [901.0, 902.0];
     theirs
-        .custom_sources
-        .get_mut("controller")
+        .shader_sources
+        .get_mut("custom_compute")
         .unwrap()
         .push_str("// theirs\n");
     let merged = merge_documents(&base, &ours, &theirs)?;
     check(
         merged.conflicts.len() == 1
-            && merged.conflicts[0].ours == Some(json!(ours.custom_sources["controller"]))
-            && merged.conflicts[0].theirs == Some(json!(theirs.custom_sources["controller"]))
+            && merged.conflicts[0].ours == Some(json!(ours.shader_sources["custom_compute"]))
+            && merged.conflicts[0].theirs == Some(json!(theirs.shader_sources["custom_compute"]))
             && merged.document.name == ours.name
             && merged
                 .document
                 .root
                 .nodes
                 .iter()
-                .find(|n| n.id == "controller")
+                .find(|n| n.id == "world")
                 .unwrap()
                 .position
                 == [901.0, 902.0],
@@ -771,7 +623,7 @@ fn persistence_checks(
     let changes = diff_documents(&base, &edited)?;
     check(
         changes.len() >= 3,
-        "Document diff missed Rust, HLSL or code-layout changes",
+        "Document diff missed HLSL, native or code-layout changes",
     )?;
     fs::write(
         output.join("source-conflicts.json"),

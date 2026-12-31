@@ -1,7 +1,6 @@
 //! Explicit Engine selection, contract publication and legacy copy preparation.
 use module_engine_core::*;
 use module_engine_project::{EngineBlueprint, EngineProfile};
-use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -99,28 +98,6 @@ pub enum EngineChoice {
     Selected(ProfileKind),
 }
 
-fn root_source_ids(graph: &Graph, ids: &mut BTreeSet<String>) {
-    for node in &graph.nodes {
-        if matches!(node.module.as_str(), "custom.rust" | "custom.rust.update")
-            && let Some(id) = node.params.get("source_id").and_then(Value::as_str)
-        {
-            ids.insert(id.into());
-        }
-        if let Some(graph) = &node.subgraph {
-            root_source_ids(graph, ids);
-        }
-    }
-}
-pub fn engine_sources(document: &GraphDocument) -> BTreeMap<String, String> {
-    let mut ids = BTreeSet::new();
-    root_source_ids(&document.root, &mut ids);
-    document
-        .custom_sources
-        .iter()
-        .filter(|(id, _)| ids.contains(*id))
-        .map(|(id, source)| (id.clone(), source.clone()))
-        .collect()
-}
 pub fn from_blueprint(
     document: &GraphDocument,
     composition: &CompositionContext,
@@ -132,21 +109,12 @@ pub fn from_blueprint(
         .into_keys()
         .filter(|id| native.module_available_in_profile(id, kind.source_feature()))
         .collect();
-    let mut ids = BTreeSet::new();
-    root_source_ids(&document.root, &mut ids);
-    let custom_sources = document
-        .custom_sources
-        .iter()
-        .filter(|(id, _)| ids.contains(*id))
-        .map(|(id, source)| (id.clone(), source.clone()))
-        .collect();
     EngineProfile::new(
         kind.id(),
         "1",
         EngineBlueprint {
             root: document.root.clone(),
             engine: document.engine.clone(),
-            custom_sources,
             shader_sources: document.shader_sources.clone(),
             // Genre rules belong to the chosen project. Empty always has an
             // explicitly published neutral schedule, including with an ARPG SDK.
@@ -211,12 +179,10 @@ pub fn neutral_starter(backend: &Path) -> Result<GraphDocument, String> {
 fn starter_blueprint() -> GraphDocument {
     let mut document =
         crate::host::gpu_document(WorldKind::Ecs, module_engine_vulkan::RenderPath::Forward);
-    document.root.nodes.retain(|node| {
-        !matches!(
-            node.module.as_str(),
-            "custom.rust" | "custom.rust.update" | "scalar.value" | "clock.time"
-        )
-    });
+    document
+        .root
+        .nodes
+        .retain(|node| !matches!(node.module.as_str(), "scalar.value" | "clock.time"));
     let ids = document
         .root
         .nodes
@@ -227,7 +193,6 @@ fn starter_blueprint() -> GraphDocument {
         .root
         .edges
         .retain(|e| ids.contains(&e.from_node) && ids.contains(&e.to_node));
-    document.custom_sources.clear();
     crate::host::ensure_authoring_configuration(&mut document);
     document
 }
@@ -240,7 +205,6 @@ pub fn update_contracts(document: &GraphDocument, backend: &Path) -> Result<Grap
     let mut blueprint = previous.blueprint;
     blueprint.root = document.root.clone();
     blueprint.engine = document.engine.clone();
-    blueprint.custom_sources = engine_sources(document);
     blueprint.shader_sources = document.shader_sources.clone();
     blueprint.available_modules.extend(
         composition
@@ -432,12 +396,6 @@ mod tests {
                 .scenes
                 .values()
                 .all(|scene| scene.objects.is_empty())
-        );
-        assert!(
-            empty
-                .custom_sources
-                .keys()
-                .all(|id| id != "game-controller")
         );
         assert_eq!(
             EngineProfile::from_document(&empty).unwrap().identity,

@@ -104,8 +104,7 @@ if ($Restore -and $rustTools.cargo.ok) {
     New-Item -ItemType Directory -Path $projectCargoCache -Force | Out-Null
     $env:CARGO_HOME=$projectCargoCache
     $cargoManifest=Join-Path $projectRoot 'Cargo.toml'
-    if (-not (Test-Path -LiteralPath $cargoManifest -PathType Leaf)) { $cargoManifest=Join-Path $projectRoot '.sdk/Cargo.toml' }
-    if (-not (Test-Path -LiteralPath $cargoManifest -PathType Leaf)) { throw 'Full source workspace or Team SDK Cargo.toml is missing' }
+    if (-not (Test-Path -LiteralPath $cargoManifest -PathType Leaf)) { throw 'Full source workspace Cargo.toml is missing' }
     Push-Location $projectRoot
     try { & $cargo fetch --locked --manifest-path $cargoManifest; if ($LASTEXITCODE -ne 0) { throw 'Pinned Cargo dependency restoration failed' } } finally { Pop-Location }
 }

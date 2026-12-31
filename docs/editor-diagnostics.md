@@ -34,7 +34,7 @@ python3 scripts/editor_diagnostics.py --editor /absolute/path/to/module-engine-e
 | --- | --- |
 | `--editor` | Required absolute path to an existing native PE/ELF executable of the current architecture. |
 | `--scenario capture\|workflow\|both` | Default `capture`. Capture creates a fresh Puzzle with `--new-puzzle`; workflow/both create a fresh Two Arenas fixture with `--new-game`. `both` runs workflow before capture. |
-| `--view` | Capture view: `render`, `shader`, `history`, `engine`, `settings`, `game`, `scene`, `assets`, `systems`, `custom`; default `scene`. |
+| `--view` | Capture view: `detached-scene`, `detached`, `overview`, `render`, `shader`, `history`, `engine`, `settings`, `game`, `scene`, `hierarchy`, `scene-files`, `assets`, `systems`; default `scene`. Retired `custom` is rejected before launch. |
 | `--menu` | Optional capture menu: `File`, `Edit`, `Tools`, `Windows`. |
 | `--window-system auto\|x11\|wayland` | Default `auto`. Explicit selections must match the initialized window system. Windows capture must initialize the Windows window system. |
 | `--timeout` | Positive finite seconds per command, default 180. Use `--timeout 1800` explicitly for workflow builds; it does not change product watchdogs. |

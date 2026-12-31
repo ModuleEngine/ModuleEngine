@@ -19,7 +19,7 @@ alongside the existing contracts; no fields are added to `GraphDocument`,
 
 | Owner | Meaning and current examples |
 | --- | --- |
-| `engine` | Technical infrastructure: world storage, scene extraction, software/Vulkan rendering, scalar/Custom hosts, audio/storage services and general-purpose grid/history/action helpers. |
+| `engine` | Technical infrastructure: world storage, scene extraction, software/Vulkan rendering, native scalar providers, audio/storage services and general-purpose grid/history/action helpers. |
 | `gameplay` | Reusable game mechanisms: ARPG movement/combat/health/AI/event policy and the campaign-progression helper. ARPG collision is its game-specific obstacle resolver, not a general physics service. |
 | `project` | Concrete game/example rules and tools: Crate Garden, the original limited-turn Puzzle, the rotation example and legacy motion data. |
 | `unknown` | A source has not declared ownership. Namespaces, crate names and native features do not supply a guess. |
@@ -37,7 +37,6 @@ hooks; its presence does not imply that optional UI callbacks are compiled.
 | `world.ecs`, `world.objects`, `scene.extract` | Core `ModuleRegistry` factories/contracts and source metadata; root graph. The game route still owns canonical ECS; alternate providers do not establish arbitrary world interchangeability. |
 | `render.software3d`, `render.rasterize`, `viewport.output` | Software3D factory and viewport route used by diagnostic, Scene and Game rendering. Its fixed internal rasterizer graph has no authorable pass presets. [Renderer slot](modularity.md#software3d-in-the-renderer-slot) |
 | `scalar.value`, `clock.time`, `interface.input`, `interface.output` | Existing scalar/interface contracts, with root/render graph hints where applicable. |
-| `custom.rust`, `custom.rust.update` | Generic compiled Custom hosts; Rust source and the corresponding root/execution graph. The user's code keeps its own ownership. |
 | `game.motion` | Legacy example component data; component fields. |
 | `render.vulkan`, `gpu.forward`, `gpu.gbuffer`, `gpu.deferred`, `gpu.depth_normal`, `gpu.ssao`, `gpu.tonemap`, `gpu.fxaa`, `gpu.color_encode`, `gpu.custom` | Vulkan source installer, root/render graph and HLSL hints. Descriptions explain each actual pass, including AO and current-frame AA. Registration opens no device. |
 | `physics.rapier`, `physics.aabb` | Executable engine systems from their native installers. The authored schedule selects at most one installed step provider. The two providers have separate component schemas and native features. [Physics providers](physics-rapier.md#axis-aligned-box-physics) |
@@ -120,7 +119,7 @@ Dependency kinds retain their meaning: `active_module` comes from existing
 module dependencies, `preceding_system` from the executable descriptor,
 `library` from source-declared helper usage and `activated_by_any` from host
 activation. Provided schema IDs and statically declared consumed component IDs
-are also listed. Per-instance Custom `params.components` affects canonical
+are also listed. Per-instance native-system `params.components` affects canonical
 activity, not that static descriptor list. Conditional field and schema
 requirements remain in their existing contracts; the report is not a flattened
 replacement for all validators.

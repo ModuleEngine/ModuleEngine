@@ -17,7 +17,7 @@ from verify import VerificationError, test_skips
 
 MIGRATION_TEST = "workspace_files::tests::migration_copy_accepts_case_distinct_filename_and_preserves_legacy_source"
 SCENE_PREPARATION_TEST = "app::scene_workspace::tests::initial_scene_preparation_draws_waiting_ui_before_host_is_ready"
-HIDDEN_GAME_RUST_TEST = "app::tests::rust_panel_prepares_hidden_game_recovers_bad_source_and_applies_to_game_backend"
+NATIVE_ID_TEST = "game_package::tests::stable_ids_survive_authored_save_and_native_system_execution"
 ALLOCATION_TEST = "vulkan::tests::failed_partial_native_allocations_release_owned_handles_and_device_recovers"
 SUMMARY = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;")
 CASE = re.compile(r"^test (.+?) \.\.\. (.*)$")
@@ -104,7 +104,7 @@ def nextest_skips(captured, name):
             if not line.startswith(prefix + name):
                 raise VerificationError("Mismatched nextest capability marker")
             reason = line[len(prefix + name):]
-            if not reason.startswith(("Vulkan: ", "DXC: ", "Custom SDK: ")):
+            if not reason.startswith(("Vulkan: ", "DXC: ")):
                 raise VerificationError("Unknown capability or mismatched nextest testcase")
             line = f"{prefix}\t{name}\t{reason}"
         lines.append(line)
@@ -150,15 +150,12 @@ def workspace(output, nextest=False):
     output.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CARGO_TERM_COLOR="never", RUST_TEST_THREADS="1",
                MODULE_ENGINE_VERIFY_SERIAL="1")
-    # Isolated SDK fixtures still use the same dependency build cache. Script
-    # keeps its worker products under this target's custom-workers directory.
     env.setdefault("CARGO_TARGET_DIR", str(Path("target").resolve()))
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], env=env))
     names = {item["id"]: item["name"] for item in metadata["packages"]
              if item["id"] in metadata["workspace_members"]}
-    # Limit the parent Cargo's debug info without exporting a profile override
-    # into Custom's worker environment, where it would invalidate reuse proofs.
+    # Limit debug information for this workspace invocation.
     command = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast",
                "--features", "module-engine-editor/verification",
                "--config", "profile.test.debug=0",
@@ -213,16 +210,13 @@ def workspace(output, nextest=False):
     with log.open(encoding="utf-8") as stream:
         if any("Vulkan validation ERROR:" in line for line in stream):
             raise VerificationError("Workspace tests reported Vulkan validation errors")
-    if any(reason.startswith("Custom SDK:") for row in counts.values()
-           for reason in row["capability_skips"].values()):
-        raise VerificationError("CI fetched the lockfile but a Custom SDK test reported missing offline dependencies")
     if sys.platform == "linux":
         required = {
             ("module-engine-editor", MIGRATION_TEST),
             ("module-engine-editor", SCENE_PREPARATION_TEST),
-            ("module-engine-editor", HIDDEN_GAME_RUST_TEST),
+            ("module-engine-editor", NATIVE_ID_TEST),
             ("module-engine-editor",
-             "game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle"),
+             "game_worker_verification::tests::worker_slow_native_client_stays_nonblocking_and_preserves_edges_lifecycle"),
             ("module-engine-editor",
              "game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart"),
             ("module-engine-vulkan", ALLOCATION_TEST),

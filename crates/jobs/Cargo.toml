@@ -1,0 +1,13 @@
+[package]
+name = "module-engine-jobs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+cargo-build = ["dep:serde_json", "dep:thiserror"]
+
+[dependencies]
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }

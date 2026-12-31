@@ -32,8 +32,8 @@
 <rect x="16" y="520" width="616" height="204" rx="4" fill="#192230" stroke="#91A1B8" stroke-width="1"/>
 <rect x="16" y="520" width="616" height="32" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>
 <text x="28" y="542" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E6EDF5" data-max-width="592">Error / rejected</text>
-<text x="28" y="580" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">Worker/input/Custom error pauses or rejects according to its contract;</text>
-<text x="28" y="600" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">show state tick/pixel revision and recovery route.</text>
+<text x="28" y="580" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">Native actor/input error pauses or rejects according to its contract; show</text>
+<text x="28" y="600" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="592">state tick/pixel revision and recovery route.</text>
 <text x="28" y="706" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="592">Required design behavior · verify in a future implementation</text>
 <rect x="648" y="520" width="616" height="204" rx="4" fill="#192230" stroke="#91A1B8" stroke-width="1"/>
 <rect x="648" y="520" width="616" height="32" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>

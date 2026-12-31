@@ -85,7 +85,7 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
         .objects
         .push(object);
     project::save(&saved.path, &document)?;
-    let compile = distribution.compile_root()?;
+    let backend = distribution.native_root()?;
     let mut timings = vec![];
     // Use the actual New path so every arena scene and WAV cue owns its
     // physical resources. The separate imported project's history stays intact.
@@ -147,8 +147,7 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
             timings.push(drag_benchmark(
                 &benchmark,
                 benchmark_root,
-                &distribution.package_root,
-                &compile,
+                &backend,
                 kind,
                 &reference,
                 &case,
@@ -251,20 +250,13 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
         return Err("Team export unexpectedly granted Engine authoring".into());
     }
     verify_exported_model(&team, &team_document, &reference)?;
-    let player = crate::game_package::export(
-        &restored,
-        root,
-        &distribution.package_root,
-        &compile,
-        &case.join("player"),
-    )?;
+    let player = crate::game_package::export(&restored, root, &backend, &case.join("player"))?;
     let player_document = crate::game_package::validate_package(&player)?;
     verify_exported_model(&player, &player_document, &reference)?;
     let mut ready = crate::game_host::new_at(
         player_document.clone(),
         &player,
         &player,
-        None,
         WorldKind::Objects,
     )?;
     ready.set_services_enabled(false);
@@ -418,13 +410,12 @@ fn drag_benchmark(
     document: &GraphDocument,
     root: &Path,
     backend: &Path,
-    compile: &Path,
     kind: WorldKind,
     reference: &str,
     output: &Path,
     label: &str,
 ) -> Result<Value, String> {
-    let mut host = crate::game_host::new_at(document.clone(), root, backend, Some(compile), kind)?;
+    let mut host = crate::game_host::new_at(document.clone(), root, backend, kind)?;
     // The parity selector explicitly changes the graph route. Keep edits and
     // history on that accepted document, rather than resubmitting the source
     // document's other world implementation on every pointer move.
@@ -432,11 +423,7 @@ fn drag_benchmark(
     let baseline = authored.clone();
     host.set_services_enabled(false);
     let cached = host.content.load_model(reference)?;
-    let slots: Vec<_> = host
-        .slots
-        .iter()
-        .map(|(id, slot)| (id.clone(), Arc::clone(slot)))
-        .collect();
+    let retained_host = host.instance_id();
     let initial = host.session.world_objects();
     let selected = initial
         .iter()
@@ -511,15 +498,9 @@ fn drag_benchmark(
         return Err("Pointer drag did not change the selected transform".into());
     }
     if !Arc::ptr_eq(&cached, &harness.host.content.load_model(reference)?)
-        || slots.iter().any(|(id, slot)| {
-            harness
-                .host
-                .slots
-                .get(id)
-                .is_none_or(|current| !Arc::ptr_eq(slot, current))
-        })
+        || harness.host.instance_id() != retained_host
     {
-        return Err("Transform replaced decoded content or compiled Custom slots".into());
+        return Err("Transform replaced decoded content or the native host".into());
     }
     let final_document = harness.authored.clone();
     let undone = harness
@@ -549,6 +530,6 @@ fn drag_benchmark(
     crate::write_png(&output.join(format!("drag-{label}-{kind:?}.png")), &frame)?;
     measured.sort_by(f64::total_cmp);
     Ok(
-        json!({"scenario":label,"world":format!("{kind:?}"),"active_scene_objects":initial.len(),"frames":120,"gesture_begins":harness.begins,"transform_updates":harness.updates,"commits":harness.commits,"undo_entries_added":1,"undo_redo":true,"median_ms":measured[60],"p95_ms":measured[113],"max_ms":measured[119],"decoded_model_retained":true,"compiled_custom_slots_retained":true,"compiled_slot_count":slots.len(),"viewport":[frame.width,frame.height],"geometry_pixels":frame.stats.shaded_pixels}),
+        json!({"scenario":label,"world":format!("{kind:?}"),"active_scene_objects":initial.len(),"frames":120,"gesture_begins":harness.begins,"transform_updates":harness.updates,"commits":harness.commits,"undo_entries_added":1,"undo_redo":true,"median_ms":measured[60],"p95_ms":measured[113],"max_ms":measured[119],"decoded_model_retained":true,"native_host_retained":true,"viewport":[frame.width,frame.height],"geometry_pixels":frame.stats.shaded_pixels}),
     )
 }
