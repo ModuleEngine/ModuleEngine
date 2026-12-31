@@ -1030,8 +1030,13 @@ mod tests {
         );
         cleanup(&temp);
     }
-    #[test]
-    fn composition_pins_schema_owner_independently_of_its_consumer() {
+
+    const SCHEMA_CONSUMER: &str = "fixture.consumer";
+
+    fn with_schema_consumer(
+        mut composition: module_engine_core::CompositionContext,
+        component: &str,
+    ) -> module_engine_core::CompositionContext {
         use module_engine_core::*;
         struct Consumer;
         impl ExecutableSystem for Consumer {
@@ -1043,6 +1048,44 @@ mod tests {
                 Ok(())
             }
         }
+        composition
+            .systems
+            .register(
+                SystemDescriptor {
+                    id: SCHEMA_CONSUMER.into(),
+                    state_schema: "consumer/1".into(),
+                    components: vec![component.into()],
+                    ports: vec![],
+                    requires: vec![],
+                },
+                |_| Ok(Box::new(Consumer)),
+            )
+            .unwrap();
+        let mut result = CompositionContext::new(composition.modules, composition.systems).unwrap();
+        result.animation = composition.animation;
+        result
+    }
+
+    fn schema_consumer_execution() -> module_engine_core::ExecutionGraph {
+        use module_engine_core::{ExecutionGraph, SystemNode, SystemStage};
+        ExecutionGraph {
+            resources: vec![],
+            stages: vec![SystemStage {
+                name: "Update".into(),
+                nodes: vec![SystemNode {
+                    id: "consumer".into(),
+                    module: SCHEMA_CONSUMER.into(),
+                    params: serde_json::json!({}),
+                    bindings: Default::default(),
+                    after: vec![],
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn composition_pins_schema_owner_independently_of_its_consumer() {
+        use module_engine_core::ComponentSchema;
         let mut composition = crate::host::composition_at(&source_root()).unwrap();
         composition
             .systems
@@ -1062,39 +1105,13 @@ mod tests {
                 requires_components: vec![],
             })
             .unwrap();
-        composition
-            .systems
-            .register(
-                SystemDescriptor {
-                    id: "fixture.consumer".into(),
-                    state_schema: "consumer/1".into(),
-                    components: vec!["fixture.data".into()],
-                    ports: vec![],
-                    requires: vec![],
-                },
-                |_| Ok(Box::new(Consumer)),
-            )
-            .unwrap();
-        let composition =
-            CompositionContext::new(composition.modules, composition.systems).unwrap();
+        let composition = with_schema_consumer(composition, "fixture.data");
         let mut document = crate::source_modules::tests::document();
-        document.game.as_mut().unwrap().execution = ExecutionGraph {
-            resources: vec![],
-            stages: vec![SystemStage {
-                name: "Update".into(),
-                nodes: vec![SystemNode {
-                    id: "consumer".into(),
-                    module: "fixture.consumer".into(),
-                    params: serde_json::json!({}),
-                    bindings: Default::default(),
-                    after: vec![],
-                }],
-            }],
-        };
+        document.game.as_mut().unwrap().execution = schema_consumer_execution();
         stamp_composition_versions(&mut document, &composition).unwrap();
         assert_eq!(document.module_versions["fixture.owner"], "0.7.0");
         assert_eq!(
-            document.module_versions["fixture.consumer"],
+            document.module_versions[SCHEMA_CONSUMER],
             env!("CARGO_PKG_VERSION")
         );
         document
@@ -1398,24 +1415,31 @@ mod tests {
 
     #[test]
     fn native_component_consumers_select_the_owner_package_without_activating_gameplay_or_audio() {
+        use crate::engine_profiles::{ProfileKind, attach, from_blueprint};
+        use module_engine_player::native_features::installed_native_features;
+
         let backend = module_engine_vulkan::resource_root();
-        let composition = crate::host::composition_at(&backend).unwrap();
-        for (component, owner, expected, unexpected, mut document) in [
+        let installed = crate::host::composition_at(&backend).unwrap();
+        let mut catalog = installed_native_features().unwrap();
+        // Only the consumer is part of the base. Owner mappings come from Player.
+        catalog.register_base([SCHEMA_CONSUMER.into()]).unwrap();
+        for (component, owner, kind, expected, mut document) in [
             (
                 "health",
                 "game.health",
+                ProfileKind::Arpg,
                 "arpg",
-                "puzzle",
                 crate::game_host::demo_document(),
             ),
             (
                 "puzzle.board",
                 "puzzle.turn",
+                ProfileKind::Puzzle,
                 "puzzle",
-                "arpg",
                 crate::game_host::puzzle_document(),
             ),
         ] {
+            let composition = with_schema_consumer(installed.clone(), component);
             let original_game = document.game.as_ref().unwrap();
             let source = original_game
                 .scenes
@@ -1429,22 +1453,26 @@ mod tests {
                 .expect("real schema owner fixture");
             let mut game = module_engine_core::GameProject::empty();
             let mut object = module_engine_core::AuthoredObject::new(source.object);
+            object.object.parent = None;
             object
                 .components
                 .insert(component.into(), source.components[component].clone());
             game.scenes.get_mut("empty").unwrap().objects.push(object);
             document.game = Some(game);
-            let identity = module_engine_project::EngineProfile::from_document(&document)
-                .unwrap()
-                .identity;
-            composition
-                .capture_lock(
-                    &document,
-                    identity,
-                    Some(module_engine_core::SdkIdentity::current()),
-                )
-                .unwrap()
-                .apply_to(&mut document);
+            let profile = from_blueprint(&document, &composition, kind).unwrap();
+            attach(&mut document, &composition, &profile).unwrap();
+
+            // Authored data and available modules alone must not opt into a package.
+            let idle = composition.required_contracts(&document).unwrap();
+            assert!(!idle.module_versions.contains_key(owner));
+            assert!(!idle.component_schemas.contains_key(component));
+            let mut baseline = catalog.select_document(&document, &composition).unwrap();
+            for feature in ["arpg", "puzzle", "audio"] {
+                assert!(!baseline.contains(feature), "{component}: {feature}");
+            }
+
+            document.game.as_mut().unwrap().execution = schema_consumer_execution();
+            attach(&mut document, &composition, &profile).unwrap();
             let game = document.game.as_ref().unwrap();
             assert!(
                 composition
@@ -1453,12 +1481,30 @@ mod tests {
                     .is_empty()
             );
             let required = composition.required_contracts(&document).unwrap();
-            assert!(required.module_versions.contains_key(owner));
-            assert!(required.component_schemas.contains_key(component));
-            let key = crate::game_package::native_feature_key(&document, &backend).unwrap();
-            let features = key.split('-').collect::<std::collections::BTreeSet<_>>();
-            assert!(features.contains(expected));
-            assert!(!features.contains(unexpected) && !features.contains("audio"));
+            assert!(required.module_versions.contains_key(owner), "{component}");
+            assert_eq!(required.component_schemas[component].owner_module, owner);
+            assert!(required.system_state_schemas.contains_key(SCHEMA_CONSUMER));
+            assert!(!required.system_state_schemas.contains_key(owner));
+            let features = catalog.select_document(&document, &composition).unwrap();
+            baseline.insert(expected.into());
+            assert_eq!(features, baseline, "{component}");
+
+            let selected =
+                module_engine_player::composition_for_features(&backend, &features).unwrap();
+            let subset = with_schema_consumer(selected, component);
+            profile
+                .validate_with_sdk(
+                    &document,
+                    &subset,
+                    Some(&module_engine_core::SdkIdentity::current()),
+                )
+                .unwrap();
+            let errors: Vec<_> = subset
+                .validate_document(&document)
+                .into_iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .collect();
+            assert!(errors.is_empty(), "{component}: {errors:?}");
         }
     }
 }

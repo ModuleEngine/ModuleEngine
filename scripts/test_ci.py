@@ -146,9 +146,10 @@ class PolicyTests(unittest.TestCase):
 
         editor = steps("crates/editor/src/project.rs")
         audio = steps("crates/host-services/src/audio.rs")
-        self.assertTrue({"core", "project", "inspector-noop", "mf64-asset-import"} <= editor)
+        self.assertTrue({"core", "project", "native-schema-owner", "inspector-noop", "mf64-asset-import"} <= editor)
         self.assertIn("r63-audio-contract", audio)
         self.assertNotIn("inspector-noop", audio)
+        self.assertNotIn("native-schema-owner", audio)
         self.assertEqual(steps("crates/host-services/src/audio.rs", "crates/editor/src/project.rs"), audio | editor)
         self.assertIn("player-cpu", steps("crates/player/src/main.rs"))
         broad = steps("crates/game-host/src/game_worker.rs")

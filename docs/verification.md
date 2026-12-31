@@ -31,6 +31,12 @@ resource-dependent steps are excluded. Missing or unavailable selected tests
 fail the check. The [stage matrix](ci.md#stage-boundary) keeps the full
 workspace, feature, package and platform checks.
 
+For Editor changes, `native-schema-owner` checks the same authored component
+with and without a scheduled native consumer. Only the consumer makes the
+owner's package necessary. The owner's system stays unscheduled and audio
+stays off. The check validates the selected Player composition for both
+`health` and `puzzle.board`.
+
 On Windows `native-editor-contracts` checks Editor publication, delivery permissions, native application tests and the R1.5 replay. `native-game-contracts` covers the runtime libraries. `native-integration-check` checks the workspace and the separate Native Garden project. [Native gameplay controls](rust-prototypes.md) require a real input and a deliberately invalid replay. Match the test names, executable and snapshot before interpreting a pass.
 
 [Editor diagnostics](editor-diagnostics.md) is a separate bounded route using a supplied

@@ -140,7 +140,7 @@
     "crates/editor/src/post_effect_milestone.rs": "a5acf21c75ad99b8986832658bb1b580e2630fbeb0a6339c114f3f013deaf29a",
     "crates/editor/src/post_effect_packages.rs": "60bc0c33423f97677d49976509e88812848fa7f3c7e9e286c14663eee06e2b90",
     "crates/editor/src/post_effect_verification.rs": "3000b46416ecb7eea66d00495de804d601251e7f443a159587a74ca719d959ed",
-    "crates/editor/src/project.rs": "7cc9e8ae2afe55e206464af0362bd266ccd428127e59c07ced506b3fce7bcf7f",
+    "crates/editor/src/project.rs": "815093d11aa5d8ac175213e1896af98326ddb0e2e4fc04a2abd3baeee84e23eb",
     "crates/editor/src/properties.rs": "d1729b9e3a56d1ef7e46e1a9a378ca37c6f2bdd113dea71a1c4897b0b0df6f41",
     "crates/editor/src/puzzle_verification.rs": "a3ccf6625c95a2996d1d97c6bdc6453c4c909134f57b765f7abde801524757dc",
     "crates/editor/src/render_graph_panel.rs": "8f2ab7d520669485748ccf40c0b48bb76ce28a2a324d6f36d95057cef2741b8c",
@@ -505,7 +505,7 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/test_v051_usage.py": "72d19dbae9487dd274257bd3d0f5ace55c9d024da067219bf5d0c01477feb3a0",
-    "scripts/verification.json": "41833bbe54dbca84ccbdacc3aa802e15a6ba7936a483c68db8c406964e516677"
+    "scripts/verification.json": "e9e4d4fe710540e47f0ae423c373a42ca2ba4e80c3f17c107dab98a476b2896b"
   },
   "module_sources": {
     "clock.time": [
@@ -17355,7 +17355,7 @@
     "docs/ru/settings.md": "02384c08b20774daab88c2377d0f5462ce7ced66bdd8076c1630eb4032e6fe82",
     "docs/ru/shared-game-host.md": "2ac21f2c0c5edcc987d46400a9b8777b14eb9084a0b8c49cda4a39b1619d4ded",
     "docs/ru/toolchain.md": "2afb971402d29d19cd05e99716d66a266bf44ca41e8c8eaeb9936c5e066c2c4a",
-    "docs/ru/verification.md": "349c36d36fbf962b243a471247c337eba124de80fab22f2b21e646c2e76bc35c",
+    "docs/ru/verification.md": "96e9a6871b37e79a7208ade7f32eb5123105749d59e163d2aff7e7717c514442",
     "docs/ru/visibility-route.md": "6ac45f0df85bb171bf196ffef739c16595a7b90f8a25766ad2d4043d5bf12f3c",
     "docs/ru/workflow-integration.md": "c5d6cf2daa388fe8934499e1153ed0ee0bced4f5105789e46e407aef7cb14382",
     "docs/ru/workspace-ci-pilot.md": "1922b4ab5647f92fe3cb3cbf0de459504fa1e8780c7ff629302c2795a4f5ea1c",
@@ -17395,7 +17395,7 @@
     "docs/ui-islands/screens/04-unsaved-dialog.png": "59679b1507b2a56de877954755269197f2c87077323b7c6ba5ab373196e2df4a",
     "docs/ui-islands/screens/05-render-graph.png": "0f81b3b9cb56e29839674d610cd0986585547a30fcf81d625fa4beea8c15880c",
     "docs/ui-islands/screens/06-small-window-150.png": "6a09911d0b900f4d6892548881161f1d772bc85f72d05cfac8466ebe0631e064",
-    "docs/verification.md": "c367ae26c77f328e63329bd3adf49b7d06f664c132c318e5e3887efcd96aaa62",
+    "docs/verification.md": "09dfe7de1dd852b9406d7ccf527d00f3d7ed99e94f231cd4c5a8b76636943eb3",
     "docs/visibility-route.md": "8419b6cfb7ac42422108fe294ef305a66794ff4226c78dc7db5267a69fe347ac",
     "docs/workflow-integration.md": "e7fe94552c360c51165d5ec7bbe894dee39d40a3bb78f297c2af55168f05895e",
     "docs/workspace-ci-pilot.md": "821e70d4cd74bc24a5b217ddd989d0e51b161ea62a4bfa64986044a7d26de350",
@@ -17626,7 +17626,7 @@
     "scripts/test_bench.py": "8297e60a070bd493d3f9fce153f2b53c3a9123b991193669d1faf17f17241a59",
     "scripts/test_check_full_pins.py": "d735c3f975ebdf646524b06008e928cf3703ee3d4a8d731b18618ba0b417dd4a",
     "scripts/test_check_game_delivery.py": "bf096fd5e96ad4cbcde6e802cc76e58ab9e59bcd870739a05de39c66fd3758f7",
-    "scripts/test_ci.py": "b5a57730ef831816bde831f6f100c287dc16a7d48dfda2d014fd073bff9850f2",
+    "scripts/test_ci.py": "d42325d407b6da806c0faf286c1790b50026b8c3fb7c3e3f3843af51c674c5b5",
     "scripts/test_ci_cache.py": "8d1b0259191e8a46c49358a069ae503f04a0f8229ace30f201b2d8498c0566c8",
     "scripts/test_ci_native_packages.py": "f669675c2634e719a321bc5cb64d4be4b97524d84bee17b7c46701186823234f",
     "scripts/test_ci_workspace_pilot.py": "7aa9c43dc3fa15797a7ec60bcd681d71f1c832c73a93fa0ce2f8a3ad3fe7f978",
@@ -17653,7 +17653,7 @@
     "scripts/test_verify.py": "e4bc7102bebc9d442895108d0cb89349cb024645f1f929606cbe72610c5926e1",
     "scripts/test_visibility_route.py": "9cfc7bdf34571a45262f5d139ef4a3e84dfc5ece2998462fc148f38163156efa",
     "scripts/third_party_licenses.py": "c8e8dd370de0710525f7482cab5a253bb7048f2a0151bf48233c2bcc468fa7df",
-    "scripts/verification.json": "41833bbe54dbca84ccbdacc3aa802e15a6ba7936a483c68db8c406964e516677",
+    "scripts/verification.json": "e9e4d4fe710540e47f0ae423c373a42ca2ba4e80c3f17c107dab98a476b2896b",
     "scripts/verify-animation-load.ps1": "0f6206e9f037c8a246c789e56570e2c8c12b2831f2c38de9ae15712b6799a779",
     "scripts/verify-export-reproducibility.ps1": "0c217ba5be0c399ddb58b308d35bb962808dbea1b1896aec0c4997e129480673",
     "scripts/verify-post-effect.ps1": "5721044350afb95241f59843063150428341b8140c2a03931c93d9a97ef55b9e",
