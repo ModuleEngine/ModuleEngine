@@ -626,6 +626,25 @@ struct RenderDevice {
     timestamp_valid_bits: u32,
 }
 
+impl RenderDevice {
+    fn producer_slots(&self) -> usize {
+        if self.capabilities.use_modern_device() {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn graphics_queue(&self) -> vk::Queue {
+        // SAFETY: Selection always requests queue zero of this graphics family.
+        unsafe {
+            self.context
+                .device
+                .get_device_queue(self.capabilities.graphics_family, 0)
+        }
+    }
+}
+
 /// The window and its Scene/Game producers share this logical device and queues.
 #[derive(Clone)]
 pub struct WindowTarget {
@@ -825,17 +844,21 @@ impl VulkanRenderer {
         resource_root: std::path::PathBuf,
         enable_meshlets: bool,
     ) -> Result<Self, VulkanError> {
-        Self::new_with_instance(
-            resource_root,
+        let selected = RenderDevice::create(
             Arc::new(InstanceLifetime::new(&[])?),
             enable_meshlets,
             #[cfg(feature = "window-surface")]
             None,
-        )
+        )?;
+        let trace = std::env::var_os("MODULE_ENGINE_VULKAN_TRACE")
+            .map(|_| NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed));
+        Self::on_device(resource_root, &selected, enable_meshlets, trace)
     }
+}
 
-    fn new_with_instance(
-        resource_root: std::path::PathBuf,
+impl RenderDevice {
+    // Creating a presentation device must not open a game graph or its shader catalog.
+    fn create(
         owner: Arc<InstanceLifetime>,
         enable_meshlets: bool,
         #[cfg(feature = "window-surface")] surface: Option<&editor_spike::Surface>,
@@ -845,8 +868,6 @@ impl VulkanRenderer {
         // info valid through the call, and retained instance/device owners for the resulting
         // handles.
         unsafe {
-            let trace = std::env::var_os("MODULE_ENGINE_VULKAN_TRACE")
-                .map(|_| NEXT_TRACE_ID.fetch_add(1, Ordering::Relaxed));
             let instance = owner.raw.clone();
             let candidates = instance
                 .enumerate_physical_devices()
@@ -1003,17 +1024,18 @@ impl VulkanRenderer {
                 device,
                 queue_access: Default::default(),
             });
-            let selected = RenderDevice {
+            Ok(Self {
                 meshlets: enable_meshlets,
                 context,
                 physical,
                 capabilities,
                 timestamp_valid_bits,
-            };
-            Self::on_device(resource_root, &selected, enable_meshlets, trace)
+            })
         }
     }
+}
 
+impl VulkanRenderer {
     fn on_device(
         resource_root: std::path::PathBuf,
         selected: &RenderDevice,
@@ -1048,7 +1070,7 @@ impl VulkanRenderer {
                 .then(|| MaterialLayout::new(&context, capabilities.max_material_anisotropy))
                 .transpose()?
                 .map(Arc::new);
-            let queue = device.get_device_queue(family, 0);
+            let queue = selected.graphics_queue();
             #[cfg(debug_assertions)]
             eprintln!(
                 "Vulkan debug device: {name}, type={:?}, API={}.{}.{}, driver={:#x}, queue={family}",
@@ -1092,7 +1114,7 @@ impl VulkanRenderer {
                 .then(|| DeviceAllocator::new(&context, &instance, physical))
                 .transpose()?;
             let mut slots = Vec::new();
-            for _ in 0..if modern { 2 } else { 1 } {
+            for _ in 0..selected.producer_slots() {
                 slots.push(FrameSlot {
                     pools: FramePools::new(
                         &context,
