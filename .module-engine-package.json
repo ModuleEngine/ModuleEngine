@@ -267,7 +267,7 @@
     "crates/host-services/tests/slot_ownership.rs": "93fc83b680f4e9620036618e1139659f0c46b634ab51821a120145f69a68e1e2",
     "crates/native-ui/Cargo.toml": "a347556f8677302874a68faf1f773b252a894bf622553eb007af788d146ffa25",
     "crates/native-ui/src/gpu.rs": "d9a295a97b5634bb092fc0bd31f9ab1a3c790d117e511c8329575c3450a3bc07",
-    "crates/native-ui/src/gpu_tests.rs": "94f4c78c3d0e20ea7b7cf0f74ee8c720497cc5d7622f154c9cd91e92d08a8cc9",
+    "crates/native-ui/src/gpu_tests.rs": "e00e0feac153b4da4e91997b1e0d9ed861168a8b2e148213b9f4c017cbb2eed8",
     "crates/native-ui/src/lib.rs": "7f74404d499325d8445de66f76a6a87d653ff7745da39de92aaa1896ce9d2ba9",
     "crates/native-ui/src/offscreen.rs": "81092adc4616993f3dd46ca5f5f9d0cbb352ec6a81301e42487a32cb86527717",
     "crates/native-ui/src/painter.rs": "241f0966fac55624b15b90ef49e41ecb1057cda9740630c31eeac53e79a46956",

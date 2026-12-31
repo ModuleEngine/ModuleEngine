@@ -33,15 +33,15 @@ fn check_fractional_clip(gpu: &mut Gpu, blank: &[u8]) {
         primitive: Primitive::Mesh(mesh),
     }];
     let width = gpu.extent()[0] as usize;
+    let (background, tail) = blank.as_chunks::<4>();
+    assert!(tail.is_empty());
     for (scale, xs, ys) in [(1., 8..26, 6..24), (1.5, 12..39, 9..36)] {
         let (_, pixels) = gpu.paint(&draw, &mut delta, scale, true).unwrap().unwrap();
         let pixels = pixels.unwrap();
         assert_eq!(pixels.len(), blank.len());
-        for (i, (pixel, bg)) in pixels
-            .chunks_exact(4)
-            .zip(blank.chunks_exact(4))
-            .enumerate()
-        {
+        let (rgba, tail) = pixels.as_chunks::<4>();
+        assert!(tail.is_empty());
+        for (i, (pixel, bg)) in rgba.iter().zip(background).enumerate() {
             let (x, y) = (i % width, i / width);
             assert_eq!(
                 pixel != bg,
