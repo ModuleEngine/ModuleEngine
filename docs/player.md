@@ -285,6 +285,8 @@ Team retains authoring inputs. Player export first compiles the selected shaders
 
 Choose a new or empty directory. Export writes the native executable, `project.json`, the `player.json` inventory and the required game resources. Vulkan adds `.textures/` for material mip chains, `spirv.json` and the compiled programs in `.spirv/`. The packaged game resolves [variant IDs](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши) without shader sources, include files or a compiler. See [material export](content.md#surface-materials).
 
+The Editor package check and Native Garden's `--check-content` inspect the declared viewport before starting any services. A Vulkan game fails this check even if both shader locations and their inventory entries were removed. Re-export the game to restore them. Software rendering needs no game shader catalog. An explicit `--headless-check` can run a simulation with no shader delivery at all, but still checks any supplied shader files.
+
 The exported README describes launch requirements and directs players to the
 selected game's on-screen controls. Escape and restart actions belong to that
 game. Two Arenas uses Escape to close Player. In Crate Garden, Escape pauses or

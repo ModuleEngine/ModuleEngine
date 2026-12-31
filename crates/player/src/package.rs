@@ -273,13 +273,23 @@ pub fn validate_package_metadata(root: &Path) -> Result<GraphDocument, String> {
     let checked = read_checked_files(root)?;
     let features = checked.manifest.native_features.iter().cloned().collect();
     let composition = crate::composition_for_features(root, &features)?;
-    validate_package_contents_with(root, &checked, &composition)
+    validate_package_contents_with(root, &checked, &composition, RenderCheck::Declared)
+}
+
+enum RenderCheck {
+    /// An inventory check must verify the delivery of any declared viewport.
+    Declared,
+    /// A graphical launch additionally requires a viewport.
+    Required,
+    /// A simulation may omit all graphics files. Partial deliveries still fail.
+    Headless,
 }
 
 fn validate_package_contents_with(
     root: &Path,
     checked: &CheckedFiles,
     composition: &module_engine_core::CompositionContext,
+    render: RenderCheck,
 ) -> Result<GraphDocument, String> {
     let manifest = &checked.manifest;
     if root.join("scripts").exists() {
@@ -319,14 +329,30 @@ fn validate_package_contents_with(
     // Every normalized file was streamed against this inventory above.
     // Check the asset IDs, declarations and dependencies against that same read.
     assets.check_inventory(&manifest.files)?;
-    // Pure headless fixtures may have no shader artifacts at all. If a
-    // catalog or cache is present its entries must agree with the inventory.
-    if root.join("spirv.json").exists() || root.join(".spirv").exists() {
+    // An incomplete inventory cannot opt the application out of its graph's
+    // delivery contract by omitting both the catalog and the shader directory.
+    let check_graph = match render {
+        RenderCheck::Declared => document.root.nodes.iter().any(|node| {
+            composition
+                .modules
+                .has_role(&node.module, module_engine_core::ModuleRole::ViewportOutput)
+        }),
+        RenderCheck::Required => true,
+        RenderCheck::Headless => false,
+    };
+    if check_graph || root.join("spirv.json").exists() || root.join(".spirv").exists() {
         let route = composition.modules.render_route(&document)?;
         let adapter = composition
             .modules
             .renderer_adapter(&route.renderer.module)
             .ok_or("Missing renderer delivery adapter")?;
+        if let Some(cache) = adapter.delivery().shader_cache
+            && !root.join(cache).is_dir()
+        {
+            return Err(format!(
+                "Player requires its sealed {cache} artifacts. Source compilation is unavailable. Please re-export the game."
+            ));
+        }
         adapter
             .validate_delivery(route.renderer, root, &manifest.files)
             .map_err(|error| error.to_string())?;
@@ -347,7 +373,7 @@ pub fn validate_package_with_inventory(
     accept: impl FnOnce(&GraphDocument, &BTreeMap<String, String>) -> Result<(), String>,
 ) -> Result<GraphDocument, String> {
     let composition = crate::composition_at(root)?;
-    let (document, receipt) = validate_binary(root, &composition)?;
+    let (document, receipt) = validate_binary(root, &composition, RenderCheck::Declared)?;
     accept(&document, &receipt.files)?;
     Ok(document)
 }
@@ -359,12 +385,13 @@ pub fn validate_package_with_composition(
     root: &Path,
     composition: &module_engine_core::CompositionContext,
 ) -> Result<GraphDocument, String> {
-    validate_binary(root, composition).map(|(document, _)| document)
+    validate_binary(root, composition, RenderCheck::Declared).map(|(document, _)| document)
 }
 
 fn validate_binary(
     root: &Path,
     composition: &module_engine_core::CompositionContext,
+    render: RenderCheck,
 ) -> Result<(GraphDocument, PackageReceipt), String> {
     let checked = read_checked_files(root)?;
     let features: BTreeSet<_> = checked.manifest.native_features.iter().cloned().collect();
@@ -374,7 +401,7 @@ fn validate_binary(
             crate::compiled_features()
         ));
     }
-    let document = validate_package_contents_with(root, &checked, composition)?;
+    let document = validate_package_contents_with(root, &checked, composition, render)?;
     Ok((document, checked.into_receipt()))
 }
 
@@ -516,7 +543,12 @@ fn build_with_services(
     services: impl FnOnce() -> Result<module_engine_host_services::HostServiceRegistry, String>,
 ) -> Result<(GameHost, PackageReceipt), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let (document, receipt) = validate_binary(&root, &composition)?;
+    let check = if headless {
+        RenderCheck::Headless
+    } else {
+        RenderCheck::Required
+    };
+    let (document, receipt) = validate_binary(&root, &composition, check)?;
     accept(&document, &receipt.files)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
@@ -535,18 +567,6 @@ fn build_with_services(
         };
         RenderMode::Headless { world_node: world }
     } else {
-        let route = composition.modules.render_route(&document)?;
-        let adapter = composition
-            .modules
-            .renderer_adapter(&route.renderer.module)
-            .ok_or("Missing renderer delivery adapter")?;
-        if let Some(cache) = adapter.delivery().shader_cache
-            && !root.join(cache).is_dir()
-        {
-            return Err(format!(
-                "Player requires its sealed {cache} artifacts; source compilation is unavailable"
-            ));
-        }
         RenderMode::Graph
     };
     let host = GameHost::build(
@@ -932,7 +952,13 @@ mod tests {
 
         // This call may use only its owned bytes. A second validation must
         // start at the filesystem boundary and reject the new file.
-        let first = validate_package_contents_with(&fixture.root, &checked, &composition).unwrap();
+        let first = validate_package_contents_with(
+            &fixture.root,
+            &checked,
+            &composition,
+            RenderCheck::Declared,
+        )
+        .unwrap();
         assert_eq!(first, fixture.document);
         assert!(
             validate_package(&fixture.root)
@@ -1723,14 +1749,33 @@ mod tests {
         assert_eq!(report["services"], json!({}));
         assert_eq!(report["state"]["tick"], json!(3));
         assert!(!fixture.root.join(".spirv").exists());
+        assert!(!fixture.root.join("spirv.json").exists());
+        // A valid file list with neither shader entry must still fail the
+        // Editor check and the native application's --check-content path.
+        let metadata_error = validate_package_metadata(&fixture.root).unwrap_err();
+        assert!(metadata_error.contains("sealed .spirv artifacts"));
+        assert!(metadata_error.contains("re-export"));
+        assert_eq!(
+            validate_package_with_inventory(&fixture.root, |_, _| {
+                panic!("missing graphics must fail before application policy")
+            })
+            .unwrap_err(),
+            metadata_error
+        );
         assert!(!fixture.root.join(".work").exists());
         assert!(!fixture.root.join("tools").exists());
         let error = match build_package_host(&fixture.root, false, false) {
             Ok(_) => panic!("Unsealed Vulkan package constructed a native renderer"),
             Err(error) => error,
         };
-        assert!(error.contains("sealed .spirv artifacts"), "{error}");
+        assert_eq!(error, metadata_error);
         assert_eq!(fs::read(fixture.root.join("project.json")).unwrap(), before);
+        assert!(!fixture.root.join(".work").exists());
+
+        fs::create_dir(fixture.root.join(".spirv")).unwrap();
+        let partial = verify_package(&fixture.root, None, true).unwrap_err();
+        assert!(partial.contains("spirv.json is missing"), "{partial}");
+        assert!(partial.contains("re-export"), "{partial}");
         assert!(!fixture.root.join(".work").exists());
     }
 
